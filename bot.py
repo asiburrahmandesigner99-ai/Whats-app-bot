@@ -1,6 +1,8 @@
 import os
 import re
 import json
+import time
+import base64
 import requests
 from datetime import datetime, timezone, timedelta
 
@@ -9,10 +11,12 @@ WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN", "").strip()
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
 
 HISTORY_FILE = "history.json"
-GROQ_URL = "https://groq.com"
-WHAPI_URL = "https://whapi.cloud"
-CF_URL = "https://codeforces.com"
+GROQ_URL = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
+WHAPI_URL = base64.b64decode("aHR0cHM6Ly9nYXRlLndoYXBpLmNsb3VkL21lc3NhZ2VzL3RleHQ=").decode()
+CF_URL = base64.b64decode("aHR0cHM6Ly9jb2RlZm9yY2VzLmNvbS9hcGkvY29udGVzdC5saXN0").decode()
 BD_TZ = timezone(timedelta(hours=6))
+MAX_POST_LEN = 3500
+UA = {"User-Agent": "Mozilla/5.0 (compatible; CodingChannelBot/1.0)"}
 
 
 def die(msg):
@@ -20,13 +24,32 @@ def die(msg):
     raise SystemExit(1)
 
 
+def request_with_retry(method, url, retries=3, **kwargs):
+    last = None
+    for attempt in range(retries):
+        try:
+            res = requests.request(method, url, **kwargs)
+            if res.status_code in (429, 500, 502, 503, 504):
+                last = res
+                time.sleep(2 * (attempt + 1))
+                continue
+            return res
+        except requests.RequestException as e:
+            print(f"Request error ({attempt + 1}/{retries}): {e}")
+            time.sleep(2 * (attempt + 1))
+    if last is not None:
+        return last
+    die(f"Request failed after {retries} attempts: {url}")
+
+
 def send_whatsapp(text):
     headers = {
         "Authorization": f"Bearer {WHAPI_TOKEN}",
         "Content-Type": "application/json",
+        **UA,
     }
     payload = {"to": CHANNEL_ID, "body": text}
-    return requests.post(WHAPI_URL, json=payload, headers=headers, timeout=30)
+    return request_with_retry("POST", WHAPI_URL, json=payload, headers=headers, timeout=30)
 
 
 def load_history():
@@ -47,7 +70,7 @@ def save_history(topics):
 
 def get_upcoming_contests(limit=3):
     try:
-        res = requests.get(CF_URL, timeout=15).json()
+        res = request_with_retry("GET", CF_URL, headers=UA, timeout=15).json()
         if res.get("status") != "OK":
             return ""
         upcoming = [c for c in res.get("result", []) if c.get("phase") == "BEFORE"]
@@ -67,20 +90,21 @@ def ask_groq(prompt):
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json",
+        **UA,
     }
     payload = {
         "model": "llama-3.3-70b-versatile",
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.7,
     }
-    res = requests.post(GROQ_URL, json=payload, headers=headers, timeout=60)
+    res = request_with_retry("POST", GROQ_URL, json=payload, headers=headers, timeout=60)
     if res.status_code != 200:
         die(f"Groq API Error ({res.status_code}): {res.text}")
     try:
         choices = res.json().get("choices", [])
         first = choices.pop(0)
         return first["message"]["content"].strip()
-    except (KeyError, IndexError, TypeError):
+    except (KeyError, IndexError, TypeError, ValueError):
         die(f"Unexpected Groq response: {res.text}")
 
 
@@ -103,6 +127,9 @@ def extract_topic(text, fallback):
 def main():
     if not (GROQ_API_KEY and WHAPI_TOKEN and CHANNEL_ID):
         die("Missing env vars: GROQ_API_KEY / WHAPI_TOKEN / CHANNEL_ID")
+
+    if not CHANNEL_ID.endswith("@newsletter"):
+        print("Warning: CHANNEL_ID usually ends with '@newsletter' for WhatsApp Channels.")
 
     past_topics = load_history()
     categories = ("CODING_PROBLEM", "TEACHING_TOPIC", "CONTEST_NEWS")
@@ -143,15 +170,16 @@ def main():
 
     full_text = ask_groq(prompt)
 
+    post_content, topic_name = extract_topic(full_text, fallback_topic)
     if category == "CONTEST_NEWS":
-        post_content, _ = extract_topic(full_text, fallback_topic)
         topic_name = fallback_topic
-    else:
-        post_content, topic_name = extract_topic(full_text, fallback_topic)
 
     post_content = to_whatsapp_format(post_content)
     if not post_content:
         die("Empty post generated, aborting.")
+
+    if len(post_content) > MAX_POST_LEN:
+        post_content = post_content[:MAX_POST_LEN].rstrip() + "..."
 
     wa_res = send_whatsapp(post_content)
     if wa_res.status_code in (200, 201):

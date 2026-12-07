@@ -1,9 +1,7 @@
 import os
 import re
-import sys
 import json
 import time
-import hashlib
 import requests
 from datetime import datetime, timezone, timedelta
 
@@ -12,10 +10,11 @@ WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN", "").strip()
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
 CLIST_USERNAME = os.environ.get("CLIST_USERNAME", "").strip()
 CLIST_API_KEY = os.environ.get("CLIST_API_KEY", "").strip()
+# ঐচ্ছিক: হাতে চালিয়ে টেস্ট করতে চাইলে SLOT=TEACHING_TOPIC / CODING_PROBLEM / CONTEST_NEWS
+FORCE_SLOT = os.environ.get("SLOT", "").strip().upper()
 
 HISTORY_FILE = "history.json"
 EVENTS_FILE = "events.json"
-NEWS_STATE_FILE = "news_state.json"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 WHAPI_URL = "https://gate.whapi.cloud/messages/text"
 CF_URL = "https://codeforces.com/api/contest.list"
@@ -26,13 +25,6 @@ MAX_CONTESTS = 6
 BIG_EVENT_WINDOW_DAYS = 90
 UA = {"User-Agent": "Mozilla/5.0 (compatible; CodingChannelBot/1.0)"}
 
-# python bot.py teaching | problem | news
-POST_TYPES = {
-    "teaching": "TEACHING_TOPIC",
-    "problem": "CODING_PROBLEM",
-    "news": "CONTEST_NEWS",
-}
-
 GROQ_MODELS = [
     m.strip()
     for m in os.environ.get(
@@ -41,6 +33,7 @@ GROQ_MODELS = [
     if m.strip()
 ]
 
+# CLIST থেকে এই platform গুলোর contest নেওয়া হবে
 WANTED_HOSTS = {
     "codeforces.com",
     "atcoder.jp",
@@ -48,6 +41,7 @@ WANTED_HOSTS = {
     "leetcode.com",
     "topcoder.com",
 }
+# যেকোনো platform এ এই নামের contest পেলে সেটাও নেওয়া হবে
 BIG_EVENT_REGEX = re.compile(
     r"\b(ioi|icpc|hacker\s*cup|apio|egoi|bdoi|kickstart|code\s*jam)\b", re.IGNORECASE
 )
@@ -92,22 +86,39 @@ def send_whatsapp(text):
     return request_with_retry("POST", WHAPI_URL, json=payload, headers=headers, timeout=30)
 
 
-# ---------------- State files ----------------
-
-def load_json(path, default):
-    if not os.path.exists(path):
-        return default
+def load_history():
+    if not os.path.exists(HISTORY_FILE):
+        return []
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, type(default)) else default
+        return data if isinstance(data, list) else []
     except (json.JSONDecodeError, OSError):
-        return default
+        return []
 
 
-def save_json(path, data):
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+def save_history(topics):
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        json.dump(topics, f, indent=2, ensure_ascii=False)
+
+
+# ---------------- Time slot ----------------
+
+def pick_category():
+    """BD সময় অনুযায়ী post এর ধরন ঠিক করে।
+    সকাল (৮টা)  -> TEACHING_TOPIC
+    দুপুর (২টা) -> CODING_PROBLEM
+    রাত (৮টা)   -> CONTEST_NEWS
+    GitHub Actions কয়েক মিনিট/ঘণ্টা দেরি করতে পারে, তাই সময়ের range ধরা হয়েছে।
+    """
+    if FORCE_SLOT in ("TEACHING_TOPIC", "CODING_PROBLEM", "CONTEST_NEWS"):
+        return FORCE_SLOT
+    hour = datetime.now(BD_TZ).hour
+    if 5 <= hour < 11:
+        return "TEACHING_TOPIC"
+    if 11 <= hour < 17:
+        return "CODING_PROBLEM"
+    return "CONTEST_NEWS"
 
 
 # ---------------- Contest sources ----------------
@@ -194,20 +205,26 @@ def get_codeforces_contests():
 
 
 def get_manual_events():
-    data = load_json(EVENTS_FILE, [])
+    if not os.path.exists(EVENTS_FILE):
+        return []
+    try:
+        with open(EVENTS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError) as e:
+        print(f"{EVENTS_FILE} read error:", e)
+        return []
+
     now = datetime.now(timezone.utc)
     limit = now + timedelta(days=BIG_EVENT_WINDOW_DAYS)
     out = []
-    for e in data:
-        if not isinstance(e, dict):
-            continue
+    for e in data if isinstance(data, list) else []:
         start = parse_bd(e.get("start"))
         end = parse_bd(e.get("end"))
         name = (e.get("name") or "").strip()
         if not name or not start:
-            continue
+            continue  # তারিখ না থাকলে বাদ
         if (end or start) < now or start > limit:
-            continue
+            continue  # শেষ হয়ে গেছে, বা অনেক দূরে
         out.append({
             "name": name,
             "source": "official",
@@ -225,6 +242,7 @@ def collect_contests():
         items = get_codeforces_contests()
     items += get_manual_events()
 
+    # duplicate বাদ
     seen, unique = set(), []
     for c in items:
         key = re.sub(r"\W+", "", c["name"].lower())
@@ -253,11 +271,6 @@ def format_contests(contests):
             line += f" | {c['url']}"
         lines.append(line)
     return "\n".join(lines)
-
-
-def contests_signature(contests):
-    raw = "|".join(f"{c['name']}@{c['start'].isoformat()}" for c in contests)
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
 # ---------------- Groq ----------------
@@ -315,15 +328,35 @@ def extract_topic(text, fallback):
     return clean, topic or fallback
 
 
-def pick_category(past_topics):
-    arg = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("POST_TYPE", "")).strip().lower()
-    if arg in POST_TYPES:
-        return POST_TYPES[arg]
-    if arg:
-        die(f"Unknown post type: {arg!r}. Use one of: {', '.join(POST_TYPES)}")
-    # type না দিলে আগের মতো ঘুরে ঘুরে
-    cats = ("TEACHING_TOPIC", "CODING_PROBLEM", "CONTEST_NEWS")
-    return cats[len(past_topics) % 3]
+def build_teaching_prompt(avoid_list):
+    return (
+        "Write a WhatsApp Channel post that teaches 1 useful competitive-programming "
+        "concept or trick (e.g. Two Pointers, Prefix Sum, STL, Binary Search, Bit "
+        "Manipulation, Sorting tricks, Greedy). Structure it exactly like this:\n"
+        "1) Start with a tiny, relatable problem (2-3 lines) with a small input/output "
+        "example, so the reader feels WHY the concept is needed.\n"
+        "2) Show the naive approach in one line and why it is slow.\n"
+        "3) Teach the concept/trick step by step in simple words.\n"
+        "4) Solve the starting problem with a short C++ snippet.\n"
+        "5) Finish with the time complexity and one line on when to use it.\n"
+        "Keep it under 250 words in total. "
+        + CPP_RULES
+        + "Use WhatsApp formatting: *bold* (single asterisks) and ``` code blocks. "
+        f"Avoid these topics: {avoid_list}. "
+        "End with a new line exactly like: TOPIC_NAME: <short name>"
+    )
+
+
+def build_problem_prompt(avoid_list):
+    return (
+        "Generate 1 short, fun competitive-programming style problem for a WhatsApp Channel. "
+        "Include: problem statement, constraints, input/output example, and a concise C++ "
+        "solution with a one-line explanation of the idea and its time complexity. "
+        + CPP_RULES
+        + "Use WhatsApp formatting: *bold* (single asterisks) and ``` code blocks. "
+        f"Avoid these topics: {avoid_list}. "
+        "End with a new line exactly like: TOPIC_NAME: <short name>"
+    )
 
 
 def main():
@@ -333,29 +366,23 @@ def main():
     if not CHANNEL_ID.endswith("@newsletter"):
         print("Warning: CHANNEL_ID usually ends with '@newsletter' for WhatsApp Channels.")
 
-    past_topics = load_json(HISTORY_FILE, [])
-    category = pick_category(past_topics)
-    avoid_list = ", ".join(past_topics[-20:]) or "none"
-    print(f"Post category: {category}")
+    past_topics = load_history()
+    category = pick_category()
+    print(f"Slot: {category} (BD time {datetime.now(BD_TZ).strftime('%Y-%m-%d %H:%M')})")
 
-    contests = []
-    news_sig = ""
+    # Contest_ নামগুলো avoid list এ দরকার নেই
+    topic_history = [t for t in past_topics if not str(t).startswith("Contest_")]
+    avoid_list = ", ".join(topic_history[-20:]) or "none"
+
+    contest_data = ""
     if category == "CONTEST_NEWS":
-        contests = collect_contests()
-        if not contests:
-            print("No upcoming contests found. Skipping news post.")
-            return
-
-        news_sig = contests_signature(contests)
-        state = load_json(NEWS_STATE_FILE, {})
-        soon = contests[0]["start"] - datetime.now(timezone.utc) < timedelta(hours=24)
-        if state.get("signature") == news_sig and not soon:
-            print("Same contest list as last news post and nothing starts within 24h. Skipping.")
-            return
+        contest_data = format_contests(collect_contests())
+        print("Contests found:\n" + (contest_data or "(none)"))
+        if not contest_data:
+            # রাতে কোনো contest না থাকলে একটা teaching post দেওয়া হবে
+            category = "TEACHING_TOPIC"
 
     if category == "CONTEST_NEWS":
-        contest_data = format_contests(contests)
-        print("Contests:\n" + contest_data)
         prompt = (
             "Write a short exciting WhatsApp post with emojis announcing these upcoming "
             "programming contests and events. Items marked [MAJOR] are big events "
@@ -368,24 +395,32 @@ def main():
         )
         fallback_topic = f"Contest_{datetime.now(BD_TZ).strftime('%Y-%m-%d')}"
     elif category == "CODING_PROBLEM":
-        prompt = (
-            "Generate 1 short, fun competitive-programming style problem for a WhatsApp Channel. "
-            "Include: problem statement, input/output example, and a concise C++ solution "
-            "with a one-line explanation of the idea and its time complexity. "
-            + CPP_RULES
-            + "Use WhatsApp formatting: *bold* (single asterisks) and ``` code blocks. "
-            f"Avoid these topics: {avoid_list}. "
-            "End with a new line exactly like: TOPIC_NAME: <short name>"
-        )
+        prompt = build_problem_prompt(avoid_list)
         fallback_topic = f"{category}_{len(past_topics) + 1}"
     else:
-        prompt = (
-            "Teach 1 useful competitive-programming concept or trick "
-            "(e.g. Two Pointers, Prefix Sum, STL, Binary Search, Bit Manipulation, Greedy). "
-            "Start with one tiny motivating problem, then explain the idea step by step "
-            "in under 250 words, and finish with a short C++ code snippet. "
-            + CPP_RULES
-            + "Write for a WhatsApp Channel. Use WhatsApp formatting: *bold* (single asterisks) "
-            "and ``` code blocks. "
-            f"Avoid these topics: {avoid_list}. "
-            "End with a new line exactly like: TOPIC_NAME:
+        prompt = build_teaching_prompt(avoid_list)
+        fallback_topic = f"{category}_{len(past_topics) + 1}"
+
+    full_text = ask_groq(prompt)
+
+    post_content, topic_name = extract_topic(full_text, fallback_topic)
+    if category == "CONTEST_NEWS":
+        topic_name = fallback_topic
+
+    post_content = to_whatsapp_format(post_content)
+    if not post_content:
+        die("Empty post generated, aborting.")
+    if len(post_content) > MAX_POST_LEN:
+        post_content = post_content[:MAX_POST_LEN].rstrip() + "..."
+
+    wa_res = send_whatsapp(post_content)
+    if wa_res.status_code in (200, 201):
+        print("Success!")
+        past_topics.append(topic_name)
+        save_history(past_topics)
+    else:
+        die(f"WhatsApp Error ({wa_res.status_code}): {wa_res.text}")
+
+
+if __name__ == "__main__":
+    main()

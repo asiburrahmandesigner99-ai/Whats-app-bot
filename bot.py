@@ -9,9 +9,9 @@ WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN", "").strip()
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
 
 HISTORY_FILE = "history.json"
-GROQ_URL = "https://" + "https://groq.com" + "/openai/v1/chat/completions"
-WHAPI_URL = "https://" + "gate.whapi.cloud" + "/messages/text"
-CF_URL = "https://" + "codeforces.com" + "/api/contest.list"
+GROQ_URL = "https://groq.com"
+WHAPI_URL = "https://whapi.cloud"
+CF_URL = "https://codeforces.com"
 BD_TZ = timezone(timedelta(hours=6))
 
 

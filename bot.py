@@ -26,6 +26,12 @@ GROQ_MODELS = [
     if m.strip()
 ]
 
+CPP_RULES = (
+    "Write ALL code in C++17 only (do NOT use Python or any other language). "
+    "Use #include <bits/stdc++.h> and 'using namespace std;'. "
+    "The code must be correct, compile without errors, and be short and clean. "
+)
+
 
 def die(msg):
     print(msg)
@@ -132,6 +138,8 @@ def ask_groq(prompt):
 
 
 def to_whatsapp_format(text):
+    # ```cpp -> ``` (WhatsApp language tag support করে না)
+    text = re.sub(r"```[a-zA-Z+]*\n", "```\n", text)
     # Markdown **bold** -> WhatsApp *bold*
     text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
     # Markdown headings (# Title) -> *Title*
@@ -177,18 +185,22 @@ def main():
         fallback_topic = f"Contest_{datetime.now(BD_TZ).strftime('%Y-%m-%d')}"
     elif category == "CODING_PROBLEM":
         prompt = (
-            "Generate 1 short, fun coding problem (Python/C++) with an input/output example "
-            "and a concise solution for a WhatsApp Channel. Use WhatsApp formatting: "
-            "*bold* (single asterisks) and ```code``` blocks. "
+            "Generate 1 short, fun competitive-programming style problem for a WhatsApp Channel. "
+            "Include: problem statement, input/output example, and a concise C++ solution "
+            "with a one-line explanation of the idea and its time complexity. "
+            + CPP_RULES
+            + "Use WhatsApp formatting: *bold* (single asterisks) and ``` code blocks. "
             f"Avoid these topics: {avoid_list}. "
             "End with a new line exactly like: TOPIC_NAME: <short name>"
         )
         fallback_topic = f"{category}_{len(past_topics) + 1}"
     else:
         prompt = (
-            "Teach 1 useful programming concept or trick (e.g. Two Pointers, Prefix Sum, STL) "
-            "in under 200 words with a short code snippet for WhatsApp. Use WhatsApp formatting: "
-            "*bold* (single asterisks) and ```code``` blocks. "
+            "Teach 1 useful competitive-programming concept or trick "
+            "(e.g. Two Pointers, Prefix Sum, STL, Binary Search, Bit Manipulation) "
+            "in under 200 words with a short C++ code snippet for WhatsApp. "
+            + CPP_RULES
+            + "Use WhatsApp formatting: *bold* (single asterisks) and ``` code blocks. "
             f"Avoid these topics: {avoid_list}. "
             "End with a new line exactly like: TOPIC_NAME: <short name>"
         )

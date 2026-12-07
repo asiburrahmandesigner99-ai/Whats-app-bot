@@ -9,9 +9,9 @@ WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN", "").strip()
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
 
 HISTORY_FILE = "history.json"
-GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-WHAPI_URL = "https://gate.whapi.cloud/messages/text"
-CF_URL = "https://codeforces.com/api/contest.list"
+GROQ_URL = "https://" + "https://groq.com" + "/openai/v1/chat/completions"
+WHAPI_URL = "https://" + "gate.whapi.cloud" + "/messages/text"
+CF_URL = "https://" + "codeforces.com" + "/api/contest.list"
 BD_TZ = timezone(timedelta(hours=6))
 
 
@@ -77,21 +77,20 @@ def ask_groq(prompt):
     if res.status_code != 200:
         die(f"Groq API Error ({res.status_code}): {res.text}")
     try:
-        return res.json()["choices"][0]["message"]["content"].strip()
+        choices = res.json().get("choices", [])
+        first = choices.pop(0)
+        return first["message"]["content"].strip()
     except (KeyError, IndexError, TypeError):
         die(f"Unexpected Groq response: {res.text}")
 
 
 def to_whatsapp_format(text):
-    # Markdown **bold** -> WhatsApp *bold*
     text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
-    # Markdown headings (# Title) -> *Title*
     text = re.sub(r"^#{1,6}\s*(.+)$", r"*\1*", text, flags=re.MULTILINE)
     return text.strip()
 
 
 def extract_topic(text, fallback):
-    """Returns (clean_post, topic_name)."""
     pattern = re.compile(r"^\W*TOPIC_NAME\W*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
     match = pattern.search(text)
     if not match:

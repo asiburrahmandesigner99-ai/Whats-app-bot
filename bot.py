@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import requests
 from datetime import datetime, timezone, timedelta
@@ -7,85 +8,160 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN", "").strip()
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
 
+HISTORY_FILE = "history.json"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+WHAPI_URL = "https://gate.whapi.cloud/messages/text"
+CF_URL = "https://codeforces.com/api/contest.list"
+BD_TZ = timezone(timedelta(hours=6))
+
+
+def die(msg):
+    print(msg)
+    raise SystemExit(1)
+
+
 def send_whatsapp(text):
-    url = "https://" + "gate.whapi.cloud" + "/messages/text"
     headers = {
-        "Authorization": "Bearer " + WHAPI_TOKEN,
-        "Content-Type": "application/json"
+        "Authorization": f"Bearer {WHAPI_TOKEN}",
+        "Content-Type": "application/json",
     }
     payload = {"to": CHANNEL_ID, "body": text}
-    return requests.post(url, json=payload, headers=headers)
+    return requests.post(WHAPI_URL, json=payload, headers=headers, timeout=30)
 
-# ইতিহাস পড়া
-history_file = "history.json"
-past_topics = []
-if os.path.exists(history_file):
-    with open(history_file, "r", encoding="utf-8") as f:
-        past_topics = json.load(f)
 
-categories = ["CODING_PROBLEM", "TEACHING_TOPIC", "CONTEST_NEWS"]
-current_category = categories[len(past_topics) % len(categories)]
-
-if current_category == "CONTEST_NEWS":
+def load_history():
+    if not os.path.exists(HISTORY_FILE):
+        return []
     try:
-        cf_url = "https://" + "codeforces.com" + "/api/contest.list"
-        res = requests.get(cf_url, timeout=10).json()
-        upcoming = []
-        bd_tz = timezone(timedelta(hours=6))
-        for c in res.get("result", []):
-            if c.get("phase") == "BEFORE":
-                dt = datetime.fromtimestamp(c["startTimeSeconds"], tz=bd_tz)
-                t_str = dt.strftime("%d %b %Y, %I:%M %p (BD Time)")
-                upcoming.append(f"- {c['name']} ({t_str})")
-        contest_data = "\n".join(reversed(upcoming[-3:]))
-    except Exception:
-        contest_data = ""
-    if not contest_data:
-        current_category = "TEACHING_TOPIC"
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (json.JSONDecodeError, OSError):
+        return []
 
-if current_category == "CONTEST_NEWS":
-    prompt = f"Write a short exciting WhatsApp post with emojis about these upcoming Codeforces contests:\n{contest_data}\nEnd with a new line: TOPIC_NAME: Contest_{datetime.now().strftime('%Y-%m-%d')}"
-elif current_category == "CODING_PROBLEM":
-    prompt = f"Generate 1 short, fun coding problem (Python/C++) with input/output example and concise solution for a WhatsApp Channel. Format with *bold* and ```code```. Avoid: {', '.join(past_topics[-20:])}. End with a new line: TOPIC_NAME: <short name>"
-else:
-    prompt = f"Teach 1 useful programming concept or trick (e.g. Two Pointers, Prefix Sum, STL) in under 200 words with a short code snippet for WhatsApp. Format with *bold* and ```code```. Avoid: {', '.join(past_topics[-20:])}. End with a new line: TOPIC_NAME: <short name>"
 
-# Groq AI কল করা
-groq_url = "https://" + "https://groq.com" + "/openai/v1/chat/completions"
-groq_headers = {
-    "Authorization": "Bearer " + GROQ_API_KEY,
-    "Content-Type": "application/json"
-}
-groq_payload = {
-    "model": "llama-3.3-70b-versatile",
-    "messages": [{"role": "user", "content": prompt}],
-    "temperature": 0.7
-}
+def save_history(topics):
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        json.dump(topics, f, indent=2, ensure_ascii=False)
 
-ai_res = requests.post(groq_url, json=groq_payload, headers=groq_headers)
 
-if ai_res.status_code != 200:
-    # এরর হলে সেটি হোয়াটসঅ্যাপে পাঠাবে যাতে আপনি দেখতে পান
-    send_whatsapp(f"⚠️ Groq API Error ({ai_res.status_code}):\n{ai_res.text}")
-    exit(1)
+def get_upcoming_contests(limit=3):
+    try:
+        res = requests.get(CF_URL, timeout=15).json()
+        if res.get("status") != "OK":
+            return ""
+        upcoming = [c for c in res.get("result", []) if c.get("phase") == "BEFORE"]
+        upcoming.sort(key=lambda c: c["startTimeSeconds"])
+        lines = []
+        for c in upcoming[:limit]:
+            dt = datetime.fromtimestamp(c["startTimeSeconds"], tz=BD_TZ)
+            t_str = dt.strftime("%d %b %Y, %I:%M %p (BD Time)")
+            lines.append(f"- {c['name']} ({t_str})")
+        return "\n".join(lines)
+    except Exception as e:
+        print("Codeforces fetch error:", e)
+        return ""
 
-data = ai_res.json()
-full_text = data["choices"][0]["message"]["content"].strip()
 
-lines = full_text.split("\n")
-topic_name = f"{current_category}_{len(past_topics)+1}"
-if lines[-1].startswith("TOPIC_NAME:"):
-    topic_name = lines[-1].replace("TOPIC_NAME:", "").strip()
-    post_content = "\n".join(lines[:-1]).strip()
-else:
-    post_content = full_text
+def ask_groq(prompt):
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": "llama-3.3-70b-versatile",
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.7,
+    }
+    res = requests.post(GROQ_URL, json=payload, headers=headers, timeout=60)
+    if res.status_code != 200:
+        die(f"Groq API Error ({res.status_code}): {res.text}")
+    try:
+        return res.json()["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, TypeError):
+        die(f"Unexpected Groq response: {res.text}")
 
-wa_res = send_whatsapp(post_content)
-if wa_res.status_code in (200, 201):
-    print("Success!")
-    past_topics.append(topic_name)
-    with open(history_file, "w", encoding="utf-8") as f:
-        json.dump(past_topics, f, indent=2)
-else:
-    print("WhatsApp Error:", wa_res.text)
-    exit(1)
+
+def to_whatsapp_format(text):
+    # Markdown **bold** -> WhatsApp *bold*
+    text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
+    # Markdown headings (# Title) -> *Title*
+    text = re.sub(r"^#{1,6}\s*(.+)$", r"*\1*", text, flags=re.MULTILINE)
+    return text.strip()
+
+
+def extract_topic(text, fallback):
+    """Returns (clean_post, topic_name)."""
+    pattern = re.compile(r"^\W*TOPIC_NAME\W*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+    match = pattern.search(text)
+    if not match:
+        return text.strip(), fallback
+    topic = match.group(1).strip("*_` ")
+    clean = pattern.sub("", text).strip()
+    return clean, topic or fallback
+
+
+def main():
+    if not (GROQ_API_KEY and WHAPI_TOKEN and CHANNEL_ID):
+        die("Missing env vars: GROQ_API_KEY / WHAPI_TOKEN / CHANNEL_ID")
+
+    past_topics = load_history()
+    categories = ("CODING_PROBLEM", "TEACHING_TOPIC", "CONTEST_NEWS")
+    category = categories[len(past_topics) % 3]
+    avoid_list = ", ".join(past_topics[-20:]) or "none"
+
+    contest_data = ""
+    if category == "CONTEST_NEWS":
+        contest_data = get_upcoming_contests()
+        if not contest_data:
+            category = "TEACHING_TOPIC"
+
+    if category == "CONTEST_NEWS":
+        prompt = (
+            "Write a short exciting WhatsApp post with emojis about these upcoming "
+            f"Codeforces contests:\n{contest_data}\n"
+            "Use WhatsApp formatting (*bold*), not Markdown. Do not invent any contests or times."
+        )
+        fallback_topic = f"Contest_{datetime.now(BD_TZ).strftime('%Y-%m-%d')}"
+    elif category == "CODING_PROBLEM":
+        prompt = (
+            "Generate 1 short, fun coding problem (Python/C++) with an input/output example "
+            "and a concise solution for a WhatsApp Channel. Use WhatsApp formatting: "
+            "*bold* (single asterisks) and ```code``` blocks. "
+            f"Avoid these topics: {avoid_list}. "
+            "End with a new line exactly like: TOPIC_NAME: <short name>"
+        )
+        fallback_topic = f"{category}_{len(past_topics) + 1}"
+    else:
+        prompt = (
+            "Teach 1 useful programming concept or trick (e.g. Two Pointers, Prefix Sum, STL) "
+            "in under 200 words with a short code snippet for WhatsApp. Use WhatsApp formatting: "
+            "*bold* (single asterisks) and ```code``` blocks. "
+            f"Avoid these topics: {avoid_list}. "
+            "End with a new line exactly like: TOPIC_NAME: <short name>"
+        )
+        fallback_topic = f"{category}_{len(past_topics) + 1}"
+
+    full_text = ask_groq(prompt)
+
+    if category == "CONTEST_NEWS":
+        post_content, _ = extract_topic(full_text, fallback_topic)
+        topic_name = fallback_topic
+    else:
+        post_content, topic_name = extract_topic(full_text, fallback_topic)
+
+    post_content = to_whatsapp_format(post_content)
+    if not post_content:
+        die("Empty post generated, aborting.")
+
+    wa_res = send_whatsapp(post_content)
+    if wa_res.status_code in (200, 201):
+        print("Success!")
+        past_topics.append(topic_name)
+        save_history(past_topics)
+    else:
+        die(f"WhatsApp Error ({wa_res.status_code}): {wa_res.text}")
+
+
+if __name__ == "__main__":
+    main()

@@ -2,7 +2,6 @@ import os
 import re
 import json
 import time
-import base64
 import requests
 from datetime import datetime, timezone, timedelta
 
@@ -11,12 +10,21 @@ WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN", "").strip()
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
 
 HISTORY_FILE = "history.json"
-GROQ_URL = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
-WHAPI_URL = base64.b64decode("aHR0cHM6Ly9nYXRlLndoYXBpLmNsb3VkL21lc3NhZ2VzL3RleHQ=").decode()
-CF_URL = base64.b64decode("aHR0cHM6Ly9jb2RlZm9yY2VzLmNvbS9hcGkvY29udGVzdC5saXN0").decode()
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+WHAPI_URL = "https://gate.whapi.cloud/messages/text"
+CF_URL = "https://codeforces.com/api/contest.list"
 BD_TZ = timezone(timedelta(hours=6))
 MAX_POST_LEN = 3500
 UA = {"User-Agent": "Mozilla/5.0 (compatible; CodingChannelBot/1.0)"}
+
+# একাধিক model comma দিয়ে দেওয়া যায়; একটা fail করলে পরেরটা চেষ্টা করবে
+GROQ_MODELS = [
+    m.strip()
+    for m in os.environ.get(
+        "GROQ_MODEL", "openai/gpt-oss-120b,qwen/qwen3.6-27b,openai/gpt-oss-20b"
+    ).split(",")
+    if m.strip()
+]
 
 
 def die(msg):
@@ -92,29 +100,47 @@ def ask_groq(prompt):
         "Content-Type": "application/json",
         **UA,
     }
-    payload = {
-        "model": "llama-3.3-70b-versatile",
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.7,
-    }
-    res = request_with_retry("POST", GROQ_URL, json=payload, headers=headers, timeout=60)
-    if res.status_code != 200:
+    last_error = ""
+    for model in GROQ_MODELS:
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.7,
+        }
+        res = request_with_retry("POST", GROQ_URL, json=payload, headers=headers, timeout=60)
+
+        if res.status_code == 200:
+            try:
+                content = res.json()["choices"][0]["message"]["content"]
+                if content and content.strip():
+                    print(f"Using model: {model}")
+                    return content.strip()
+                last_error = f"{model}: empty response"
+            except (KeyError, IndexError, TypeError, ValueError):
+                last_error = f"{model}: unexpected response: {res.text[:300]}"
+            continue
+
+        # model নেই / access নেই হলে পরের model চেষ্টা করবে
+        if res.status_code in (400, 403, 404):
+            print(f"Model {model} failed ({res.status_code}), trying next...")
+            last_error = f"{model}: {res.status_code} {res.text[:300]}"
+            continue
+
         die(f"Groq API Error ({res.status_code}): {res.text}")
-    try:
-        choices = res.json().get("choices", [])
-        first = choices.pop(0)
-        return first["message"]["content"].strip()
-    except (KeyError, IndexError, TypeError, ValueError):
-        die(f"Unexpected Groq response: {res.text}")
+
+    die(f"All Groq models failed. Last error: {last_error}")
 
 
 def to_whatsapp_format(text):
+    # Markdown **bold** -> WhatsApp *bold*
     text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
+    # Markdown headings (# Title) -> *Title*
     text = re.sub(r"^#{1,6}\s*(.+)$", r"*\1*", text, flags=re.MULTILINE)
     return text.strip()
 
 
 def extract_topic(text, fallback):
+    """Returns (clean_post, topic_name)."""
     pattern = re.compile(r"^\W*TOPIC_NAME\W*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
     match = pattern.search(text)
     if not match:
@@ -177,7 +203,6 @@ def main():
     post_content = to_whatsapp_format(post_content)
     if not post_content:
         die("Empty post generated, aborting.")
-
     if len(post_content) > MAX_POST_LEN:
         post_content = post_content[:MAX_POST_LEN].rstrip() + "..."
 

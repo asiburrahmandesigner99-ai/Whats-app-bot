@@ -1,13 +1,14 @@
 name: Daily WhatsApp Coding Post
 
 on:
-  schedule:
-    - cron: '0 4 * * *'
-    - cron: '0 14 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: whatsapp-post
+  cancel-in-progress: false
 
 jobs:
   post-job:
@@ -29,6 +30,8 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           WHAPI_TOKEN: ${{ secrets.WHAPI_TOKEN }}
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          CLIST_USERNAME: ${{ secrets.CLIST_USERNAME }}
+          CLIST_API_KEY: ${{ secrets.CLIST_API_KEY }}
         run: python bot.py
 
       - name: Save history
@@ -37,4 +40,5 @@ jobs:
           git config --local user.name "GitHub Action"
           git add history.json
           git commit -m "Update history" || exit 0
+          git pull --rebase
           git push

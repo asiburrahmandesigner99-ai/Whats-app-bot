@@ -2,49 +2,62 @@ import os
 import re
 import json
 import time
+import shutil
+import base64
+import tempfile
+import subprocess
 import requests
 from datetime import datetime, timezone, timedelta
+from bs4 import BeautifulSoup
+from pygments import highlight
+from pygments.lexers import CppLexer
+from pygments.formatters import ImageFormatter
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 WHAPI_TOKEN = os.environ.get("WHAPI_TOKEN", "").strip()
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "").strip()
+BOT_PHONE = os.environ.get("BOT_PHONE", "").strip().lstrip("+")
 CLIST_USERNAME = os.environ.get("CLIST_USERNAME", "").strip()
 CLIST_API_KEY = os.environ.get("CLIST_API_KEY", "").strip()
-# ঐচ্ছিক: হাতে চালিয়ে টেস্ট করতে চাইলে SLOT=TEACHING_TOPIC / CODING_PROBLEM / CONTEST_NEWS
 FORCE_SLOT = os.environ.get("SLOT", "").strip().upper()
 
 HISTORY_FILE = "history.json"
 EVENTS_FILE = "events.json"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-WHAPI_URL = "https://gate.whapi.cloud/messages/text"
+WHAPI_TEXT_URL = "https://gate.whapi.cloud/messages/text"
+WHAPI_IMAGE_URL = "https://gate.whapi.cloud/messages/image"
 CF_URL = "https://codeforces.com/api/contest.list"
+ATCODER_URL = "https://atcoder.jp/contests/?lang=en"
+LEETCODE_URL = "https://leetcode.com/graphql"
 CLIST_URL = "https://clist.by/api/v4/contest/"
+
 BD_TZ = timezone(timedelta(hours=6))
 MAX_POST_LEN = 3500
 MAX_CONTESTS = 6
 BIG_EVENT_WINDOW_DAYS = 90
-UA = {"User-Agent": "Mozilla/5.0 (compatible; CodingChannelBot/1.0)"}
+MAX_CODE_ATTEMPTS = 3
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
 GROQ_MODELS = [
     m.strip()
     for m in os.environ.get(
-        "GROQ_MODEL", "openai/gpt-oss-120b,qwen/qwen3.6-27b,openai/gpt-oss-20b"
+        "GROQ_MODEL", "llama-3.3-70b-versatile,openai/gpt-oss-120b,qwen/qwen3-32b"
     ).split(",")
     if m.strip()
 ]
 
-# CLIST থেকে এই platform গুলোর contest নেওয়া হবে
-WANTED_HOSTS = {
-    "codeforces.com",
-    "atcoder.jp",
-    "codechef.com",
-    "leetcode.com",
-    "topcoder.com",
-}
-# যেকোনো platform এ এই নামের contest পেলে সেটাও নেওয়া হবে
-BIG_EVENT_REGEX = re.compile(
-    r"\b(ioi|icpc|hacker\s*cup|apio|egoi|bdoi|kickstart|code\s*jam)\b", re.IGNORECASE
-)
+CURRICULUM = [
+    ("Arrays & Strings", ["Prefix Sum", "Two Pointers", "Sliding Window", "Difference Array", "Kadane's Algorithm", "String Hashing", "Frequency Array & Counting"]),
+    ("Binary Search", ["Standard Binary Search", "Lower & Upper Bound", "Binary Search on Answer", "Monotonic Predicate", "Ternary Search", "2D Binary Search", "Interactive Binary Search"]),
+    ("STL", ["Vector & Pair", "Set & Multiset", "Map & Unordered Map", "Stack & Queue", "Priority Queue (Heap)", "Deque & Monotonic Queue", "Custom Comparators"]),
+    ("Recursion", ["Base Case & Recurrence", "Backtracking Basics", "Subset Generation", "Permutation Generation", "N-Queens & Grid Paths", "Divide and Conquer", "Memoization Intro"]),
+    ("DP", ["1D DP Basics", "Knapsack (0/1 & Unbounded)", "Longest Increasing Subsequence", "Longest Common Subsequence", "Grid Path DP", "Coin Change", "Bitmask DP Intro"]),
+    ("Graphs", ["Graph Representation", "BFS Shortest Path", "DFS & Connected Components", "Cycle Detection", "Topological Sort", "Dijkstra's Algorithm", "Disjoint Set Union (DSU)"]),
+    ("Math", ["GCD, LCM & Euclidean", "Sieve of Eratosthenes", "Prime Factorization", "Modular Arithmetic", "Binary Exponentiation", "nCr & Combinatorics", "Basic Number Theory Tricks"])
+]
+
+WANTED_HOSTS = {"codeforces.com", "atcoder.jp", "codechef.com", "leetcode.com", "topcoder.com"}
+BIG_EVENT_REGEX = re.compile(r"\b(ioi|icpc|hacker\s*cup|apio|egoi|bdoi|kickstart|code\s*jam)\b", re.IGNORECASE)
 
 CPP_RULES = (
     "Write ALL code in C++17 only (do NOT use Python or any other language). "
@@ -52,13 +65,19 @@ CPP_RULES = (
     "The code must be correct, compile without errors, and be short and clean. "
 )
 
+CODE_RE = re.compile(r"```(?:cpp|c\+\+|cc)?[ \t]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+# ---------------- Helpers ----------------
 
 def die(msg):
     print(msg)
+    notify_owner(f"Bot error: {msg}"[:500])
     raise SystemExit(1)
 
 
 def request_with_retry(method, url, retries=3, **kwargs):
+    """সব চেষ্টা ব্যর্থ হলে RuntimeError দেয় (die নয়), যাতে caller fallback করতে পারে।"""
     last = None
     for attempt in range(retries):
         try:
@@ -73,44 +92,55 @@ def request_with_retry(method, url, retries=3, **kwargs):
             time.sleep(2 * (attempt + 1))
     if last is not None:
         return last
-    die(f"Request failed after {retries} attempts: {url}")
+    raise RuntimeError(f"Request failed after {retries} attempts: {url}")
 
 
-def send_whatsapp(text):
-    headers = {
-        "Authorization": f"Bearer {WHAPI_TOKEN}",
-        "Content-Type": "application/json",
-        **UA,
+# ---------------- State / History ----------------
+
+def load_state():
+    default = {
+        "module_idx": 0,
+        "lesson_idx": 0,
+        "round": 1,
+        "last_topic": "Arrays & Strings: Prefix Sum",
+        "past_topics": [],
+        "past_problems": [],
+        "posted_contests": []
     }
-    payload = {"to": CHANNEL_ID, "body": text}
-    return request_with_retry("POST", WHAPI_URL, json=payload, headers=headers, timeout=30)
-
-
-def load_history():
     if not os.path.exists(HISTORY_FILE):
-        return []
+        return default
     try:
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, list) else []
-    except (json.JSONDecodeError, OSError):
-        return []
+        if isinstance(data, list):
+            default["past_topics"] = data
+            return default
+        if isinstance(data, dict):
+            default.update(data)
+            return default
+    except Exception:
+        pass
+    return default
 
 
-def save_history(topics):
+def save_state(state):
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(topics, f, indent=2, ensure_ascii=False)
+        json.dump(state, f, indent=2, ensure_ascii=False)
 
 
-# ---------------- Time slot ----------------
+def advance_curriculum(state):
+    state["lesson_idx"] += 1
+    if state["lesson_idx"] >= len(CURRICULUM[state["module_idx"]][1]):
+        state["lesson_idx"] = 0
+        state["module_idx"] += 1
+    if state["module_idx"] >= len(CURRICULUM):
+        state["module_idx"] = 0
+        state["round"] += 1
+
+
+# ---------------- Time Slot ----------------
 
 def pick_category():
-    """BD সময় অনুযায়ী post এর ধরন ঠিক করে।
-    সকাল (৮টা)  -> TEACHING_TOPIC
-    দুপুর (২টা) -> CODING_PROBLEM
-    রাত (৮টা)   -> CONTEST_NEWS
-    GitHub Actions কয়েক মিনিট/ঘণ্টা দেরি করতে পারে, তাই সময়ের range ধরা হয়েছে।
-    """
     if FORCE_SLOT in ("TEACHING_TOPIC", "CODING_PROBLEM", "CONTEST_NEWS"):
         return FORCE_SLOT
     hour = datetime.now(BD_TZ).hour
@@ -121,17 +151,14 @@ def pick_category():
     return "CONTEST_NEWS"
 
 
-# ---------------- Contest sources ----------------
+# ---------------- Contest Sources ----------------
 
 def parse_utc(s):
     dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
 
 
 def parse_bd(s):
-    """'YYYY-MM-DD HH:MM' (Bangladesh time) -> aware datetime, or None."""
     s = (s or "").strip()
     if not s:
         return None
@@ -144,6 +171,88 @@ def parse_bd(s):
     return None
 
 
+def get_codeforces_contests():
+    try:
+        res = request_with_retry("GET", CF_URL, headers=UA, timeout=15).json()
+        if res.get("status") != "OK":
+            return []
+        out = []
+        for c in res.get("result", []):
+            if c.get("phase") != "BEFORE" or not c.get("startTimeSeconds"):
+                continue
+            out.append({
+                "id": f"cf_{c['id']}",
+                "name": c["name"],
+                "source": "codeforces.com",
+                "start": datetime.fromtimestamp(c["startTimeSeconds"], tz=timezone.utc),
+                "url": f"https://codeforces.com/contest/{c['id']}",
+                "big": bool(BIG_EVENT_REGEX.search(c["name"])),
+            })
+        return out
+    except Exception as e:
+        print("Codeforces fetch error:", e)
+        return []
+
+
+def get_atcoder_contests():
+    try:
+        res = request_with_retry("GET", ATCODER_URL, headers=UA, timeout=15)
+        soup = BeautifulSoup(res.text, "html.parser")
+        table = soup.find("div", id="contest-table-upcoming")
+        out = []
+        if table:
+            for row in table.select("tbody tr"):
+                cols = row.find_all("td")
+                if len(cols) < 2:
+                    continue
+                time_str = cols[0].get_text(strip=True)
+                link = cols[1].find("a")
+                if not link:
+                    continue
+                name = link.get_text(strip=True)
+                href = "https://atcoder.jp" + link.get("href", "")
+                dt = datetime.strptime(time_str, "%Y-%m-%d %H:%M:%S%z").astimezone(timezone.utc)
+                out.append({
+                    "id": f"ac_{href.rstrip('/').split('/')[-1]}",
+                    "name": name,
+                    "source": "atcoder.jp",
+                    "start": dt,
+                    "url": href,
+                    "big": bool(BIG_EVENT_REGEX.search(name)),
+                })
+        print(f"get_atcoder_contests: {len(out)} contests")
+        return out
+    except Exception as e:
+        print("AtCoder fetch error:", e)
+        print("get_atcoder_contests: 0 contests")
+        return []
+
+
+def get_leetcode_contests():
+    try:
+        query = {"query": "{ allContests { title titleSlug startTime } }"}
+        headers = dict(UA)
+        headers["Referer"] = "https://leetcode.com/contest/"
+        headers["Content-Type"] = "application/json"
+        res = request_with_retry("POST", LEETCODE_URL, json=query, headers=headers, timeout=15).json()
+        now_ts = time.time()
+        out = []
+        for c in (res.get("data") or {}).get("allContests") or []:
+            if c.get("startTime", 0) > now_ts:
+                out.append({
+                    "id": f"lc_{c['titleSlug']}",
+                    "name": c["title"],
+                    "source": "leetcode.com",
+                    "start": datetime.fromtimestamp(c["startTime"], tz=timezone.utc),
+                    "url": f"https://leetcode.com/contest/{c['titleSlug']}",
+                    "big": False,
+                })
+        return out
+    except Exception as e:
+        print("LeetCode fetch error:", e)
+        return []
+
+
 def get_clist_contests():
     if not (CLIST_USERNAME and CLIST_API_KEY):
         return []
@@ -153,9 +262,9 @@ def get_clist_contests():
             "api_key": CLIST_API_KEY,
             "start__gt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"),
             "order_by": "start",
-            "limit": 150,
+            "limit": 100,
         }
-        res = request_with_retry("GET", CLIST_URL, params=params, headers=UA, timeout=30)
+        res = request_with_retry("GET", CLIST_URL, params=params, headers=UA, timeout=25)
         if res.status_code != 200:
             print(f"CLIST error {res.status_code}: {res.text[:200]}")
             return []
@@ -170,6 +279,7 @@ def get_clist_contests():
             if host not in WANTED_HOSTS and not is_big:
                 continue
             out.append({
+                "id": f"clist_{o.get('id', name[:15])}",
                 "name": name,
                 "source": host,
                 "start": parse_utc(o["start"]),
@@ -182,71 +292,58 @@ def get_clist_contests():
         return []
 
 
-def get_codeforces_contests():
-    try:
-        res = request_with_retry("GET", CF_URL, headers=UA, timeout=15).json()
-        if res.get("status") != "OK":
-            return []
-        out = []
-        for c in res.get("result", []):
-            if c.get("phase") != "BEFORE":
-                continue
-            out.append({
-                "name": c["name"],
-                "source": "codeforces.com",
-                "start": datetime.fromtimestamp(c["startTimeSeconds"], tz=timezone.utc),
-                "url": f"https://codeforces.com/contest/{c['id']}",
-                "big": bool(BIG_EVENT_REGEX.search(c["name"])),
-            })
-        return out
-    except Exception as e:
-        print("Codeforces fetch error:", e)
-        return []
-
-
 def get_manual_events():
     if not os.path.exists(EVENTS_FILE):
         return []
     try:
         with open(EVENTS_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-    except (json.JSONDecodeError, OSError) as e:
+    except Exception as e:
         print(f"{EVENTS_FILE} read error:", e)
+        return []
+    if not isinstance(data, list):
         return []
 
     now = datetime.now(timezone.utc)
     limit = now + timedelta(days=BIG_EVENT_WINDOW_DAYS)
     out = []
-    for e in data if isinstance(data, list) else []:
+    for i, e in enumerate(data):
+        if not isinstance(e, dict):
+            continue
+        name = (e.get("name") or "").strip()
         start = parse_bd(e.get("start"))
         end = parse_bd(e.get("end"))
-        name = (e.get("name") or "").strip()
         if not name or not start:
-            continue  # তারিখ না থাকলে বাদ
+            continue
         if (end or start) < now or start > limit:
-            continue  # শেষ হয়ে গেছে, বা অনেক দূরে
+            continue
         out.append({
+            "id": f"manual_{re.sub(r'\W+', '', name.lower())[:30]}_{start:%Y%m%d}",
             "name": name,
-            "source": "official",
-            "start": start,
+            "source": (e.get("source") or "official").strip(),
+            "start": start.astimezone(timezone.utc),
             "url": (e.get("url") or "").strip(),
             "big": True,
         })
     return out
 
 
-def collect_contests():
+def collect_contests(posted_ids):
     now = datetime.now(timezone.utc)
-    items = get_clist_contests()
-    if not items:
-        items = get_codeforces_contests()
+    limit = now + timedelta(days=BIG_EVENT_WINDOW_DAYS)
+
+    items = []
+    items += get_clist_contests()
+    items += get_codeforces_contests()
+    items += get_atcoder_contests()
+    items += get_leetcode_contests()
     items += get_manual_events()
 
-    # duplicate বাদ
+    posted = set(posted_ids or [])
     seen, unique = set(), []
     for c in items:
         key = re.sub(r"\W+", "", c["name"].lower())
-        if key in seen or c["start"] < now:
+        if key in seen or c["id"] in posted or c["start"] < now or c["start"] > limit:
             continue
         seen.add(key)
         unique.append(c)
@@ -275,7 +372,11 @@ def format_contests(contests):
 
 # ---------------- Groq ----------------
 
-def ask_groq(prompt):
+def clean_model_output(text):
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+
+
+def ask_groq(prompt, temperature=0.7):
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json",
@@ -286,36 +387,49 @@ def ask_groq(prompt):
         payload = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.7,
+            "temperature": temperature,
         }
-        res = request_with_retry("POST", GROQ_URL, json=payload, headers=headers, timeout=60)
+        try:
+            res = request_with_retry("POST", GROQ_URL, json=payload, headers=headers, timeout=90)
+        except RuntimeError as e:
+            last_error = f"{model}: {e}"
+            print(f"Model {model} network failure, trying next...")
+            continue
 
         if res.status_code == 200:
             try:
-                content = res.json()["choices"][0]["message"]["content"]
-                if content and content.strip():
+                content = clean_model_output(res.json()["choices"][0]["message"]["content"] or "")
+                if content:
                     print(f"Using model: {model}")
-                    return content.strip()
+                    return content
                 last_error = f"{model}: empty response"
             except (KeyError, IndexError, TypeError, ValueError):
                 last_error = f"{model}: unexpected response: {res.text[:300]}"
             continue
 
-        if res.status_code in (400, 403, 404):
+        if res.status_code in (400, 403, 404, 429, 500, 502, 503, 504):
             print(f"Model {model} failed ({res.status_code}), trying next...")
             last_error = f"{model}: {res.status_code} {res.text[:300]}"
             continue
 
-        die(f"Groq API Error ({res.status_code}): {res.text}")
+        die(f"Groq API Error ({res.status_code}): {res.text[:300]}")
 
     die(f"All Groq models failed. Last error: {last_error}")
 
 
+# ---------------- Text / code processing ----------------
+
 def to_whatsapp_format(text):
-    text = re.sub(r"```[a-zA-Z+]*\n", "```\n", text)
-    text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
-    text = re.sub(r"^#{1,6}\s*(.+)$", r"*\1*", text, flags=re.MULTILINE)
-    return text.strip()
+    """Markdown -> WhatsApp format (code block এর ভেতরে হাত দেয় না)।"""
+    parts = text.split("```")
+    for i in range(0, len(parts), 2):
+        seg = parts[i]
+        seg = re.sub(r"\*\*(.+?)\*\*", r"*\1*", seg)
+        seg = re.sub(r"^#{1,6}\s+(.+)$", r"*\1*", seg, flags=re.MULTILINE)
+        parts[i] = seg
+    for i in range(1, len(parts), 2):
+        parts[i] = re.sub(r"^(?:cpp|c\+\+|cc|c|python|py|text)[ \t]*\n", "\n", parts[i], count=1)
+    return "```".join(parts).strip()
 
 
 def extract_topic(text, fallback):
@@ -328,98 +442,242 @@ def extract_topic(text, fallback):
     return clean, topic or fallback
 
 
-def build_teaching_prompt(avoid_list):
+def split_code(text):
+    """পোস্টের C++ solution block টা আলাদা করে। (text_without_code, code | None)"""
+    for m in CODE_RE.finditer(text):
+        code = m.group(1).strip("\n")
+        if "main" in code:
+            new_text = text[:m.start()] + "👇 *C++ code is in the image below*" + text[m.end():]
+            return new_text.strip(), code
+    return text.strip(), None
+
+
+def compile_check(code):
+    gpp = shutil.which("g++")
+    if not gpp:
+        return True, "g++ not found, compile check skipped"
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "sol.cpp")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(code)
+            r = subprocess.run(
+                [gpp, "-std=c++17", "-fsyntax-only", path],
+                capture_output=True, text=True, timeout=60,
+            )
+        return r.returncode == 0, (r.stderr or "")[:600]
+    except Exception as e:
+        return True, f"compile check skipped: {e}"
+
+
+def render_code_image(code):
+    try:
+        fmt = ImageFormatter(font_size=20, style="monokai", line_numbers=True, image_pad=24, line_pad=4)
+        return highlight(code, CppLexer(), fmt)
+    except Exception as e:
+        print("Code image error (Pillow/font missing?):", e)
+        return None
+
+
+def generate_post_with_code(prompt, fallback_topic):
+    """Groq থেকে post + C++ code নেয়, g++ দিয়ে compile check করে, দরকারে আবার চেষ্টা করে।"""
+    err = ""
+    for attempt in range(1, MAX_CODE_ATTEMPTS + 1):
+        p = prompt
+        if err:
+            p += f"\n\nYour previous code failed with this problem, fix it:\n{err}"
+        full = ask_groq(p)
+        text, topic = extract_topic(full, fallback_topic)
+        text, code = split_code(text)
+        if not code:
+            err = "No C++ ``` code block containing main() was found."
+            print(f"Attempt {attempt}: {err}")
+            continue
+        ok, msg = compile_check(code)
+        if ok:
+            print(f"Attempt {attempt}: code OK ({msg or 'compiled'})")
+            return text, code, topic
+        err = msg
+        print(f"Attempt {attempt}: compile failed:\n{msg}")
+    die("Could not generate compilable C++ code after several attempts.")
+
+
+# ---------------- WhatsApp ----------------
+
+def whapi_post(url, payload):
+    headers = {
+        "Authorization": f"Bearer {WHAPI_TOKEN}",
+        "Content-Type": "application/json",
+        **UA,
+    }
+    return request_with_retry("POST", url, json=payload, headers=headers, timeout=60)
+
+
+def send_text(text, to=None):
+    return whapi_post(WHAPI_TEXT_URL, {"to": to or CHANNEL_ID, "body": text})
+
+
+def send_image(png_bytes, caption=""):
+    b64 = base64.b64encode(png_bytes).decode()
+    payload = {"to": CHANNEL_ID, "media": f"data:image/png;base64,{b64}", "caption": caption}
+    return whapi_post(WHAPI_IMAGE_URL, payload)
+
+
+def notify_owner(msg):
+    """BOT_PHONE দেওয়া থাকলে error হলে নিজের নম্বরে জানায় (best effort)।"""
+    if not (BOT_PHONE and WHAPI_TOKEN):
+        return
+    try:
+        send_text(msg, to=f"{BOT_PHONE}@s.whatsapp.net")
+    except Exception as e:
+        print("notify_owner failed:", e)
+
+
+def finalize_text(text):
+    text = to_whatsapp_format(text)
+    if not text:
+        die("Empty post generated, aborting.")
+    if len(text) > MAX_POST_LEN:
+        text = text[:MAX_POST_LEN].rstrip() + "..."
+        if text.count("```") % 2 == 1:
+            text += "\n```"
+    return text
+
+
+def is_ok(res):
+    return res.status_code in (200, 201)
+
+
+# ---------------- Prompts ----------------
+
+def build_teaching_prompt(module, lesson, round_no):
+    level = (
+        "Beginner friendly."
+        if round_no == 1
+        else f"This is round {round_no} of the course: go deeper, use a different example and mention a trickier edge case."
+    )
     return (
-        "Write a WhatsApp Channel post that teaches 1 useful competitive-programming "
-        "concept or trick (e.g. Two Pointers, Prefix Sum, STL, Binary Search, Bit "
-        "Manipulation, Sorting tricks, Greedy). Structure it exactly like this:\n"
+        f"Write a WhatsApp Channel post that teaches ONE competitive-programming topic: "
+        f"'{lesson}' (module: {module}). {level} Structure it exactly like this:\n"
         "1) Start with a tiny, relatable problem (2-3 lines) with a small input/output "
-        "example, so the reader feels WHY the concept is needed.\n"
+        "example written inline as plain text (NOT in a code block), so the reader feels WHY it is needed.\n"
         "2) Show the naive approach in one line and why it is slow.\n"
         "3) Teach the concept/trick step by step in simple words.\n"
-        "4) Solve the starting problem with a short C++ snippet.\n"
+        "4) Solve the starting problem with ONE short C++ snippet inside a single ```cpp code block "
+        "(it must be a complete program with main()).\n"
         "5) Finish with the time complexity and one line on when to use it.\n"
-        "Keep it under 250 words in total. "
+        "Keep the text under 250 words in total (code excluded). "
+        "Do not use any other code blocks. "
         + CPP_RULES
-        + "Use WhatsApp formatting: *bold* (single asterisks) and ``` code blocks. "
-        f"Avoid these topics: {avoid_list}. "
-        "End with a new line exactly like: TOPIC_NAME: <short name>"
+        + "Use WhatsApp formatting: *bold* (single asterisks), not Markdown headings."
     )
 
 
-def build_problem_prompt(avoid_list):
+def build_problem_prompt(last_topic, avoid_list):
     return (
         "Generate 1 short, fun competitive-programming style problem for a WhatsApp Channel. "
-        "Include: problem statement, constraints, input/output example, and a concise C++ "
-        "solution with a one-line explanation of the idea and its time complexity. "
+        f"It should practise this topic the learners studied recently: '{last_topic}'. "
+        "Include: problem statement, constraints, and an input/output example written inline as "
+        "plain text (NOT in a code block). Then give a concise C++ solution inside ONE ```cpp code "
+        "block (a complete program with main()), followed by a one-line explanation of the idea and "
+        "its time complexity. Do not use any other code blocks. "
         + CPP_RULES
-        + "Use WhatsApp formatting: *bold* (single asterisks) and ``` code blocks. "
-        f"Avoid these topics: {avoid_list}. "
-        "End with a new line exactly like: TOPIC_NAME: <short name>"
+        + "Use WhatsApp formatting: *bold* (single asterisks), not Markdown headings. "
+        f"Avoid these problems: {avoid_list}. "
+        "End with a new line exactly like: TOPIC_NAME: <short problem name>"
     )
+
+
+def build_contest_prompt(contest_data):
+    return (
+        "Write a short exciting WhatsApp post with emojis announcing these upcoming "
+        "programming contests and events. Items marked [MAJOR] are big events "
+        "(like IOI, ICPC, Hacker Cup), so highlight them first or more prominently. "
+        "For each item show the name, the date/time exactly as given (BD Time), "
+        "and the link exactly as given. Do not invent any contests, dates, times or links, "
+        "and do not output the [MAJOR] tag itself.\n"
+        "Use WhatsApp formatting (*bold*), not Markdown.\n\n"
+        f"{contest_data}"
+    )
+
+
+# ---------------- Main ----------------
+
+def post_with_code(text, code, caption):
+    """আগে text, তারপর code এর ছবি। ছবি না হলে code text হিসেবে পাঠায়।"""
+    res = send_text(finalize_text(text))
+    if not is_ok(res):
+        die(f"WhatsApp Error ({res.status_code}): {res.text[:300]}")
+
+    png = render_code_image(code)
+    sent_image = False
+    if png:
+        try:
+            ires = send_image(png, caption)
+            sent_image = is_ok(ires)
+            if not sent_image:
+                print(f"Image send failed ({ires.status_code}): {ires.text[:300]}")
+        except RuntimeError as e:
+            print("Image send failed:", e)
+    if not sent_image:
+        send_text(f"```\n{code}\n```")
 
 
 def main():
     if not (GROQ_API_KEY and WHAPI_TOKEN and CHANNEL_ID):
-        die("Missing env vars: GROQ_API_KEY / WHAPI_TOKEN / CHANNEL_ID")
+        print("Missing env vars: GROQ_API_KEY / WHAPI_TOKEN / CHANNEL_ID")
+        raise SystemExit(1)
 
     if not CHANNEL_ID.endswith("@newsletter"):
         print("Warning: CHANNEL_ID usually ends with '@newsletter' for WhatsApp Channels.")
 
-    past_topics = load_history()
+    state = load_state()
+    state["module_idx"] %= len(CURRICULUM)
     category = pick_category()
     print(f"Slot: {category} (BD time {datetime.now(BD_TZ).strftime('%Y-%m-%d %H:%M')})")
 
-    # Contest_ নামগুলো avoid list এ দরকার নেই
-    topic_history = [t for t in past_topics if not str(t).startswith("Contest_")]
-    avoid_list = ", ".join(topic_history[-20:]) or "none"
-
-    contest_data = ""
+    chosen = []
     if category == "CONTEST_NEWS":
-        contest_data = format_contests(collect_contests())
+        chosen = collect_contests(state["posted_contests"])
+        contest_data = format_contests(chosen)
         print("Contests found:\n" + (contest_data or "(none)"))
-        if not contest_data:
-            # রাতে কোনো contest না থাকলে একটা teaching post দেওয়া হবে
-            category = "TEACHING_TOPIC"
+        if not chosen:
+            category = "TEACHING_TOPIC"  # নতুন contest না থাকলে teaching post
 
-    if category == "CONTEST_NEWS":
-        prompt = (
-            "Write a short exciting WhatsApp post with emojis announcing these upcoming "
-            "programming contests and events. Items marked [MAJOR] are big events "
-            "(like IOI, ICPC, Hacker Cup), so highlight them first or more prominently. "
-            "For each item show the name, the date/time exactly as given (BD Time), "
-            "and the link exactly as given. Do not invent any contests, dates, times or links, "
-            "and do not output the [MAJOR] tag itself.\n"
-            "Use WhatsApp formatting (*bold*), not Markdown.\n\n"
-            f"{contest_data}"
-        )
-        fallback_topic = f"Contest_{datetime.now(BD_TZ).strftime('%Y-%m-%d')}"
-    elif category == "CODING_PROBLEM":
-        prompt = build_problem_prompt(avoid_list)
-        fallback_topic = f"{category}_{len(past_topics) + 1}"
-    else:
-        prompt = build_teaching_prompt(avoid_list)
-        fallback_topic = f"{category}_{len(past_topics) + 1}"
+    try:
+        if category == "CONTEST_NEWS":
+            full = ask_groq(build_contest_prompt(contest_data), temperature=0.4)
+            res = send_text(finalize_text(full))
+            if not is_ok(res):
+                die(f"WhatsApp Error ({res.status_code}): {res.text[:300]}")
+            state["posted_contests"] = (state["posted_contests"] + [c["id"] for c in chosen])[-300:]
 
-    full_text = ask_groq(prompt)
+        elif category == "CODING_PROBLEM":
+            avoid = ", ".join(str(p) for p in state["past_problems"][-30:]) or "none"
+            fallback = f"Problem_{len(state['past_problems']) + 1}"
+            text, code, topic = generate_post_with_code(
+                build_problem_prompt(state["last_topic"], avoid), fallback
+            )
+            post_with_code(text, code, "💻 C++ Solution")
+            state["past_problems"].append(topic)
 
-    post_content, topic_name = extract_topic(full_text, fallback_topic)
-    if category == "CONTEST_NEWS":
-        topic_name = fallback_topic
+        else:  # TEACHING_TOPIC
+            module, lessons = CURRICULUM[state["module_idx"]]
+            lesson = lessons[state["lesson_idx"] % len(lessons)]
+            label = f"{module}: {lesson}"
+            text, code, _ = generate_post_with_code(
+                build_teaching_prompt(module, lesson, state["round"]), label
+            )
+            post_with_code(text, code, f"💻 {lesson} - C++")
+            state["past_topics"].append(label)
+            state["last_topic"] = label
+            advance_curriculum(state)
 
-    post_content = to_whatsapp_format(post_content)
-    if not post_content:
-        die("Empty post generated, aborting.")
-    if len(post_content) > MAX_POST_LEN:
-        post_content = post_content[:MAX_POST_LEN].rstrip() + "..."
+    except RuntimeError as e:
+        die(f"Network failure: {e}")
 
-    wa_res = send_whatsapp(post_content)
-    if wa_res.status_code in (200, 201):
-        print("Success!")
-        past_topics.append(topic_name)
-        save_history(past_topics)
-    else:
-        die(f"WhatsApp Error ({wa_res.status_code}): {wa_res.text}")
+    save_state(state)
+    print("Success!")
 
 
 if __name__ == "__main__":

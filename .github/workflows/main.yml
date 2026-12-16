@@ -1,44 +1,72 @@
-name: Daily WhatsApp Coding Post
+name: Daily Coding Posts
 
 on:
+  schedule:
+    - cron: "0 2 * * *"    # 8:00 AM BD  -> Teaching
+    - cron: "0 8 * * *"    # 2:00 PM BD  -> Problem
+    - cron: "0 14 * * *"   # 8:00 PM BD  -> News
   workflow_dispatch:
+    inputs:
+      slot:
+        description: "Which post to send now"
+        required: true
+        default: TEACHING_TOPIC
+        type: choice
+        options:
+          - TEACHING_TOPIC
+          - CODING_PROBLEM
+          - CONTEST_NEWS
 
 permissions:
   contents: write
 
 concurrency:
-  group: whatsapp-post
+  group: coding-bot
   cancel-in-progress: false
 
 jobs:
-  post-job:
+  post:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.12"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y g++ fonts-dejavu-core
+          pip install -r requirements.txt
 
-      - name: Run Bot
+      - name: Decide slot
+        run: |
+          case "${{ github.event.schedule }}" in
+            "0 2 * * *")  echo "SLOT=TEACHING_TOPIC" >> $GITHUB_ENV ;;
+            "0 8 * * *")  echo "SLOT=CODING_PROBLEM" >> $GITHUB_ENV ;;
+            "0 14 * * *") echo "SLOT=CONTEST_NEWS"   >> $GITHUB_ENV ;;
+            *)            echo "SLOT=${{ github.event.inputs.slot }}" >> $GITHUB_ENV ;;
+          esac
+
+      - name: Run bot
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           WHAPI_TOKEN: ${{ secrets.WHAPI_TOKEN }}
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
           CLIST_USERNAME: ${{ secrets.CLIST_USERNAME }}
           CLIST_API_KEY: ${{ secrets.CLIST_API_KEY }}
+          BOT_PHONE: ${{ secrets.BOT_PHONE }}
         run: python bot.py
 
       - name: Save history
+        if: always()
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          git add history.json
-          git commit -m "Update history" || exit 0
-          git pull --rebase
-          git push
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add history.json 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "update history"
+            git pull --rebase
+            git push
+          fi

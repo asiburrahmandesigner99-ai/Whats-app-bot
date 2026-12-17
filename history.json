@@ -39,7 +39,9 @@
     "Arrays & Strings: Difference Array",
     "Arrays & Strings: Kadane's Algorithm"
   ],
-  "past_problems": [],
+  "past_problems": [
+    "Max Happiness Subarray"
+  ],
   "posted_contests": [
     "lc_biweekly-contest-198",
     "lc_weekly-contest-533",

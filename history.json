@@ -1,8 +1,8 @@
 {
   "module_idx": 0,
-  "lesson_idx": 2,
+  "lesson_idx": 3,
   "round": 1,
-  "last_topic": "Arrays & Strings: Two Pointers",
+  "last_topic": "Arrays & Strings: Sliding Window",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -34,7 +34,8 @@
     "Sliding Window",
     "EvenSumPairs",
     "Arrays & Strings: Prefix Sum",
-    "Arrays & Strings: Two Pointers"
+    "Arrays & Strings: Two Pointers",
+    "Arrays & Strings: Sliding Window"
   ],
   "past_problems": [],
   "posted_contests": [

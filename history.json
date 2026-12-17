@@ -1,8 +1,8 @@
 {
   "module_idx": 0,
-  "lesson_idx": 5,
+  "lesson_idx": 6,
   "round": 1,
-  "last_topic": "Arrays & Strings: Kadane's Algorithm",
+  "last_topic": "Arrays & Strings: String Hashing",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -37,7 +37,8 @@
     "Arrays & Strings: Two Pointers",
     "Arrays & Strings: Sliding Window",
     "Arrays & Strings: Difference Array",
-    "Arrays & Strings: Kadane's Algorithm"
+    "Arrays & Strings: Kadane's Algorithm",
+    "Arrays & Strings: String Hashing"
   ],
   "past_problems": [
     "Max Happiness Subarray"

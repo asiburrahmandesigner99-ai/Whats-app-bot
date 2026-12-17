@@ -1,8 +1,8 @@
 {
   "module_idx": 0,
-  "lesson_idx": 4,
+  "lesson_idx": 5,
   "round": 1,
-  "last_topic": "Arrays & Strings: Difference Array",
+  "last_topic": "Arrays & Strings: Kadane's Algorithm",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -36,7 +36,8 @@
     "Arrays & Strings: Prefix Sum",
     "Arrays & Strings: Two Pointers",
     "Arrays & Strings: Sliding Window",
-    "Arrays & Strings: Difference Array"
+    "Arrays & Strings: Difference Array",
+    "Arrays & Strings: Kadane's Algorithm"
   ],
   "past_problems": [],
   "posted_contests": [

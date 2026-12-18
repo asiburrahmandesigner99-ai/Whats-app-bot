@@ -1,8 +1,8 @@
 {
   "module_idx": 1,
-  "lesson_idx": 2,
+  "lesson_idx": 3,
   "round": 1,
-  "last_topic": "Binary Search: Lower & Upper Bound",
+  "last_topic": "Binary Search: Binary Search on Answer",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -41,7 +41,8 @@
     "Arrays & Strings: String Hashing",
     "Arrays & Strings: Frequency Array & Counting",
     "Binary Search: Standard Binary Search",
-    "Binary Search: Lower & Upper Bound"
+    "Binary Search: Lower & Upper Bound",
+    "Binary Search: Binary Search on Answer"
   ],
   "past_problems": [
     "Max Happiness Subarray",

@@ -1,10 +1,6 @@
 name: Daily Coding Posts
 
 on:
-  schedule:
-    - cron: "0 2 * * *"    # 8:00 AM BD  -> Teaching
-    - cron: "0 8 * * *"    # 2:00 PM BD  -> Problem
-    - cron: "0 14 * * *"   # 8:00 PM BD  -> News
   workflow_dispatch:
     inputs:
       slot:
@@ -40,17 +36,9 @@ jobs:
           sudo apt-get install -y g++ fonts-dejavu-core
           pip install -r requirements.txt
 
-      - name: Decide slot
-        run: |
-          case "${{ github.event.schedule }}" in
-            "0 2 * * *")  echo "SLOT=TEACHING_TOPIC" >> $GITHUB_ENV ;;
-            "0 8 * * *")  echo "SLOT=CODING_PROBLEM" >> $GITHUB_ENV ;;
-            "0 14 * * *") echo "SLOT=CONTEST_NEWS"   >> $GITHUB_ENV ;;
-            *)            echo "SLOT=${{ github.event.inputs.slot }}" >> $GITHUB_ENV ;;
-          esac
-
       - name: Run bot
         env:
+          SLOT: ${{ inputs.slot }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           WHAPI_TOKEN: ${{ secrets.WHAPI_TOKEN }}
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}

@@ -44,7 +44,8 @@
     "Binary Search: Lower & Upper Bound"
   ],
   "past_problems": [
-    "Max Happiness Subarray"
+    "Max Happiness Subarray",
+    "Count Queries with Bounds"
   ],
   "posted_contests": [
     "lc_biweekly-contest-198",

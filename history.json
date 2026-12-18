@@ -1,8 +1,8 @@
 {
   "module_idx": 1,
-  "lesson_idx": 0,
+  "lesson_idx": 1,
   "round": 1,
-  "last_topic": "Arrays & Strings: Frequency Array & Counting",
+  "last_topic": "Binary Search: Standard Binary Search",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -39,7 +39,8 @@
     "Arrays & Strings: Difference Array",
     "Arrays & Strings: Kadane's Algorithm",
     "Arrays & Strings: String Hashing",
-    "Arrays & Strings: Frequency Array & Counting"
+    "Arrays & Strings: Frequency Array & Counting",
+    "Binary Search: Standard Binary Search"
   ],
   "past_problems": [
     "Max Happiness Subarray"

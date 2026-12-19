@@ -33,15 +33,20 @@ CLIST_URL = "https://clist.by/api/v4/contest/"
 
 BD_TZ = timezone(timedelta(hours=6))
 MAX_POST_LEN = 3500
-MAX_CONTESTS = 6
+MAX_CONTESTS = 8
 BIG_EVENT_WINDOW_DAYS = 90
 MAX_CODE_ATTEMPTS = 3
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
+NO_CONTEST_MSG = (
+    "📢 *Contest Update*\n\n"
+    "আজ নতুন কোনো কনটেস্ট নেই। পরের আপডেটের জন্য সাথে থাকুন! 🚀"
+)
+
 GROQ_MODELS = [
     m.strip()
     for m in os.environ.get(
-        "GROQ_MODEL", "llama-3.3-70b-versatile,openai/gpt-oss-120b,qwen/qwen3-32b"
+        "GROQ_MODEL", "openai/gpt-oss-120b,llama-3.3-70b-versatile,qwen/qwen3-32b"
     ).split(",")
     if m.strip()
 ]
@@ -56,8 +61,14 @@ CURRICULUM = [
     ("Math", ["GCD, LCM & Euclidean", "Sieve of Eratosthenes", "Prime Factorization", "Modular Arithmetic", "Binary Exponentiation", "nCr & Combinatorics", "Basic Number Theory Tricks"])
 ]
 
-WANTED_HOSTS = {"codeforces.com", "atcoder.jp", "codechef.com", "leetcode.com", "topcoder.com"}
-BIG_EVENT_REGEX = re.compile(r"\b(ioi|icpc|hacker\s*cup|apio|egoi|bdoi|kickstart|code\s*jam)\b", re.IGNORECASE)
+WANTED_HOSTS = {
+    "codeforces.com", "atcoder.jp", "codechef.com", "leetcode.com", "topcoder.com",
+    "toph.co", "hackerrank.com", "hackerearth.com",
+}
+BIG_EVENT_REGEX = re.compile(
+    r"\b(ioi|icpc|hacker\s*cup|apio|egoi|bdoi|inoi|ceoi|balkan|olympiad|kickstart|code\s*jam|nac|ncpc)\b",
+    re.IGNORECASE,
+)
 
 CPP_RULES = (
     "Write ALL code in C++17 only (do NOT use Python or any other language). "
@@ -66,6 +77,7 @@ CPP_RULES = (
 )
 
 CODE_RE = re.compile(r"```(?:cpp|c\+\+|cc)?[ \t]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+NON_WORD_RE = re.compile(r"\W+")
 
 
 # ---------------- Helpers ----------------
@@ -141,6 +153,7 @@ def advance_curriculum(state):
 # ---------------- Time Slot ----------------
 
 def pick_category():
+    # SLOT (main.yml / cron-job.org থেকে আসে) থাকলে সেটাই আগে মানা হয়।
     if FORCE_SLOT in ("TEACHING_TOPIC", "CODING_PROBLEM", "CONTEST_NEWS"):
         return FORCE_SLOT
     hour = datetime.now(BD_TZ).hour
@@ -188,6 +201,7 @@ def get_codeforces_contests():
                 "url": f"https://codeforces.com/contest/{c['id']}",
                 "big": bool(BIG_EVENT_REGEX.search(c["name"])),
             })
+        print(f"get_codeforces_contests: {len(out)} contests")
         return out
     except Exception as e:
         print("Codeforces fetch error:", e)
@@ -247,6 +261,7 @@ def get_leetcode_contests():
                     "url": f"https://leetcode.com/contest/{c['titleSlug']}",
                     "big": False,
                 })
+        print(f"get_leetcode_contests: {len(out)} contests")
         return out
     except Exception as e:
         print("LeetCode fetch error:", e)
@@ -255,6 +270,7 @@ def get_leetcode_contests():
 
 def get_clist_contests():
     if not (CLIST_USERNAME and CLIST_API_KEY):
+        print("CLIST skipped: CLIST_USERNAME / CLIST_API_KEY not set")
         return []
     try:
         params = {
@@ -286,6 +302,7 @@ def get_clist_contests():
                 "url": o.get("href") or "",
                 "big": is_big,
             })
+        print(f"get_clist_contests: {len(out)} contests")
         return out
     except Exception as e:
         print("CLIST fetch error:", e)
@@ -307,7 +324,7 @@ def get_manual_events():
     now = datetime.now(timezone.utc)
     limit = now + timedelta(days=BIG_EVENT_WINDOW_DAYS)
     out = []
-    for i, e in enumerate(data):
+    for e in data:
         if not isinstance(e, dict):
             continue
         name = (e.get("name") or "").strip()
@@ -317,14 +334,16 @@ def get_manual_events():
             continue
         if (end or start) < now or start > limit:
             continue
+        slug = NON_WORD_RE.sub("", name.lower())[:30]
         out.append({
-            "id": f"manual_{re.sub(r'\W+', '', name.lower())[:30]}_{start:%Y%m%d}",
+            "id": f"manual_{slug}_{start:%Y%m%d}",
             "name": name,
             "source": (e.get("source") or "official").strip(),
             "start": start.astimezone(timezone.utc),
             "url": (e.get("url") or "").strip(),
             "big": True,
         })
+    print(f"get_manual_events: {len(out)} events")
     return out
 
 
@@ -342,7 +361,7 @@ def collect_contests(posted_ids):
     posted = set(posted_ids or [])
     seen, unique = set(), []
     for c in items:
-        key = re.sub(r"\W+", "", c["name"].lower())
+        key = NON_WORD_RE.sub("", c["name"].lower())
         if key in seen or c["id"] in posted or c["start"] < now or c["start"] > limit:
             continue
         seen.add(key)
@@ -352,8 +371,15 @@ def collect_contests(posted_ids):
     big = [c for c in unique if c["big"]]
     regular = [c for c in unique if not c["big"]]
 
+    # বড় ইভেন্ট আগে, তারপর প্ল্যাটফর্ম ভাগ করে পালা করে একটি করে
     chosen = big[:MAX_CONTESTS]
-    chosen += regular[: max(0, MAX_CONTESTS - len(chosen))]
+    by_src = {}
+    for c in regular:
+        by_src.setdefault(c["source"], []).append(c)
+    while len(chosen) < MAX_CONTESTS and any(by_src.values()):
+        for src in list(by_src):
+            if by_src[src] and len(chosen) < MAX_CONTESTS:
+                chosen.append(by_src[src].pop(0))
     chosen.sort(key=lambda c: c["start"])
     return chosen
 
@@ -479,14 +505,14 @@ def render_code_image(code):
         return None
 
 
-def generate_post_with_code(prompt, fallback_topic):
+def generate_post_with_code(prompt, fallback_topic, temperature=0.3):
     """Groq থেকে post + C++ code নেয়, g++ দিয়ে compile check করে, দরকারে আবার চেষ্টা করে।"""
     err = ""
     for attempt in range(1, MAX_CODE_ATTEMPTS + 1):
         p = prompt
         if err:
             p += f"\n\nYour previous code failed with this problem, fix it:\n{err}"
-        full = ask_groq(p)
+        full = ask_groq(p, temperature=temperature)
         text, topic = extract_topic(full, fallback_topic)
         text, code = split_code(text)
         if not code:
@@ -560,7 +586,8 @@ def build_teaching_prompt(module, lesson, round_no):
         f"Write a WhatsApp Channel post that teaches ONE competitive-programming topic: "
         f"'{lesson}' (module: {module}). {level} Structure it exactly like this:\n"
         "1) Start with a tiny, relatable problem (2-3 lines) with a small input/output "
-        "example written inline as plain text (NOT in a code block), so the reader feels WHY it is needed.\n"
+        "example written inline as plain text (NOT in a code block), so the reader feels WHY it is needed. "
+        "Hand-check that the example output is really correct.\n"
         "2) Show the naive approach in one line and why it is slow.\n"
         "3) Teach the concept/trick step by step in simple words.\n"
         "4) Solve the starting problem with ONE short C++ snippet inside a single ```cpp code block "
@@ -577,8 +604,13 @@ def build_problem_prompt(last_topic, avoid_list):
     return (
         "Generate 1 short, fun competitive-programming style problem for a WhatsApp Channel. "
         f"It should practise this topic the learners studied recently: '{last_topic}'. "
+        "The problem MUST be a well-known classic type, well-defined, unambiguous, "
+        "and have exactly one correct answer for every valid input. "
         "Include: problem statement, constraints, and an input/output example written inline as "
-        "plain text (NOT in a code block). Then give a concise C++ solution inside ONE ```cpp code "
+        "plain text (NOT in a code block). "
+        "IMPORTANT: trace your own solution by hand on the example and make sure the sample output "
+        "is exactly what your solution prints. If it does not match, change the example. "
+        "Then give a concise C++ solution inside ONE ```cpp code "
         "block (a complete program with main()), followed by a one-line explanation of the idea and "
         "its time complexity. Do not use any other code blocks. "
         + CPP_RULES
@@ -592,9 +624,10 @@ def build_contest_prompt(contest_data):
     return (
         "Write a short exciting WhatsApp post with emojis announcing these upcoming "
         "programming contests and events. Items marked [MAJOR] are big events "
-        "(like IOI, ICPC, Hacker Cup), so highlight them first or more prominently. "
-        "For each item show the name, the date/time exactly as given (BD Time), "
-        "and the link exactly as given. Do not invent any contests, dates, times or links, "
+        "(like IOI, ICPC, Hacker Cup, olympiads), so highlight them first or more prominently. "
+        "For each item show the name, the platform, the date/time exactly as given (BD Time), "
+        "and the link exactly as given on its own line. Every item MUST include its link. "
+        "Do not invent any contests, dates, times or links, "
         "and do not output the [MAJOR] tag itself.\n"
         "Use WhatsApp formatting (*bold*), not Markdown.\n\n"
         f"{contest_data}"
@@ -637,15 +670,22 @@ def main():
     print(f"Slot: {category} (BD time {datetime.now(BD_TZ).strftime('%Y-%m-%d %H:%M')})")
 
     chosen = []
-    if category == "CONTEST_NEWS":
-        chosen = collect_contests(state["posted_contests"])
-        contest_data = format_contests(chosen)
-        print("Contests found:\n" + (contest_data or "(none)"))
-        if not chosen:
-            category = "TEACHING_TOPIC"  # নতুন contest না থাকলে teaching post
-
+    contest_data = ""
     try:
         if category == "CONTEST_NEWS":
+            chosen = collect_contests(state["posted_contests"])
+            contest_data = format_contests(chosen)
+            print("Contests found:\n" + (contest_data or "(none)"))
+
+            if not chosen:
+                # নতুন contest না থাকলে ছোট একটি বার্তা পাঠায়, teaching post নয়
+                res = send_text(NO_CONTEST_MSG)
+                if not is_ok(res):
+                    die(f"WhatsApp Error ({res.status_code}): {res.text[:300]}")
+                save_state(state)
+                print("No new contests, notice sent.")
+                return
+
             full = ask_groq(build_contest_prompt(contest_data), temperature=0.4)
             res = send_text(finalize_text(full))
             if not is_ok(res):

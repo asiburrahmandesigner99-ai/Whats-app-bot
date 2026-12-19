@@ -1,8 +1,8 @@
 {
   "module_idx": 1,
-  "lesson_idx": 5,
+  "lesson_idx": 6,
   "round": 1,
-  "last_topic": "Binary Search: Ternary Search",
+  "last_topic": "Binary Search: 2D Binary Search",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -44,7 +44,8 @@
     "Binary Search: Lower & Upper Bound",
     "Binary Search: Binary Search on Answer",
     "Binary Search: Monotonic Predicate",
-    "Binary Search: Ternary Search"
+    "Binary Search: Ternary Search",
+    "Binary Search: 2D Binary Search"
   ],
   "past_problems": [
     "Max Happiness Subarray",

@@ -1,8 +1,8 @@
 {
   "module_idx": 2,
-  "lesson_idx": 1,
+  "lesson_idx": 2,
   "round": 1,
-  "last_topic": "STL: Vector & Pair",
+  "last_topic": "STL: Set & Multiset",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -47,7 +47,8 @@
     "Binary Search: Ternary Search",
     "Binary Search: 2D Binary Search",
     "Binary Search: Interactive Binary Search",
-    "STL: Vector & Pair"
+    "STL: Vector & Pair",
+    "STL: Set & Multiset"
   ],
   "past_problems": [
     "Max Happiness Subarray",

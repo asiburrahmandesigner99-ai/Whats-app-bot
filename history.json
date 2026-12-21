@@ -1,8 +1,8 @@
 {
   "module_idx": 2,
-  "lesson_idx": 4,
+  "lesson_idx": 5,
   "round": 1,
-  "last_topic": "STL: Stack & Queue",
+  "last_topic": "STL: Priority Queue (Heap)",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -50,7 +50,8 @@
     "STL: Vector & Pair",
     "STL: Set & Multiset",
     "STL: Map & Unordered Map",
-    "STL: Stack & Queue"
+    "STL: Stack & Queue",
+    "STL: Priority Queue (Heap)"
   ],
   "past_problems": [
     "Max Happiness Subarray",

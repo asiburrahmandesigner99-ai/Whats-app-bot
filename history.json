@@ -1,8 +1,8 @@
 {
   "module_idx": 2,
-  "lesson_idx": 3,
+  "lesson_idx": 4,
   "round": 1,
-  "last_topic": "STL: Map & Unordered Map",
+  "last_topic": "STL: Stack & Queue",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -49,7 +49,8 @@
     "Binary Search: Interactive Binary Search",
     "STL: Vector & Pair",
     "STL: Set & Multiset",
-    "STL: Map & Unordered Map"
+    "STL: Map & Unordered Map",
+    "STL: Stack & Queue"
   ],
   "past_problems": [
     "Max Happiness Subarray",

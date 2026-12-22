@@ -1,8 +1,8 @@
 {
   "module_idx": 2,
-  "lesson_idx": 5,
+  "lesson_idx": 6,
   "round": 1,
-  "last_topic": "STL: Priority Queue (Heap)",
+  "last_topic": "STL: Deque & Monotonic Queue",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -51,7 +51,8 @@
     "STL: Set & Multiset",
     "STL: Map & Unordered Map",
     "STL: Stack & Queue",
-    "STL: Priority Queue (Heap)"
+    "STL: Priority Queue (Heap)",
+    "STL: Deque & Monotonic Queue"
   ],
   "past_problems": [
     "Max Happiness Subarray",

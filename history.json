@@ -1,8 +1,8 @@
 {
-  "module_idx": 2,
-  "lesson_idx": 6,
+  "module_idx": 3,
+  "lesson_idx": 0,
   "round": 1,
-  "last_topic": "STL: Deque & Monotonic Queue",
+  "last_topic": "STL: Custom Comparators",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -52,7 +52,8 @@
     "STL: Map & Unordered Map",
     "STL: Stack & Queue",
     "STL: Priority Queue (Heap)",
-    "STL: Deque & Monotonic Queue"
+    "STL: Deque & Monotonic Queue",
+    "STL: Custom Comparators"
   ],
   "past_problems": [
     "Max Happiness Subarray",

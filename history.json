@@ -1,8 +1,8 @@
 {
   "module_idx": 3,
-  "lesson_idx": 0,
+  "lesson_idx": 1,
   "round": 1,
-  "last_topic": "STL: Custom Comparators",
+  "last_topic": "Recursion: Base Case & Recurrence",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -53,7 +53,8 @@
     "STL: Stack & Queue",
     "STL: Priority Queue (Heap)",
     "STL: Deque & Monotonic Queue",
-    "STL: Custom Comparators"
+    "STL: Custom Comparators",
+    "Recursion: Base Case & Recurrence"
   ],
   "past_problems": [
     "Max Happiness Subarray",

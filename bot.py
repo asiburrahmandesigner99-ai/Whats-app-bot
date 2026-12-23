@@ -76,6 +76,23 @@ CPP_RULES = (
     "The code must be correct, compile without errors, and be short and clean. "
 )
 
+BEGINNER_RULES = (
+    "AUDIENCE: complete beginners who only know basic C++ (variables, if/else, loops, arrays, vector). "
+    "Use very simple English with short sentences. Never use advanced words without explaining them. "
+    "CODE STYLE: the C++ code must be SHORT (at most 20 lines inside main and helpers), "
+    "with simple, meaningful variable names (like 'n', 'sum', 'count', 'arr'). "
+    "Do NOT use #define, typedef, templates, lambdas, 'ios::sync_with_stdio', bit tricks, "
+    "or any advanced STL beyond vector, sort, and simple loops unless the topic itself is that STL tool. "
+    "Add a very short comment (// ...) on every important line so a beginner can follow it. "
+    "NUMBERS: keep constraints SMALL and easy (for example N <= 100 or N <= 1000) and sample values tiny. "
+    "STRICTLY FORBIDDEN: ios::sync_with_stdio, cin.tie, 'if(!(cin>>n))', #define, typedef, "
+    "and assignments inside return statements. Write ONE statement per line, leave blank lines "
+    "between parts, use plain arrays instead of tricks like filling with -1, and read input with plain 'cin >> n;'. "
+)
+
+# এই লেখাগুলো কোডে থাকলে বট নিজেই ধরে সহজ করে আবার লিখতে বলে
+BANNED_STYLE = ["sync_with_stdio", "cin.tie", "#define", "typedef", "!(cin"]
+
 CODE_RE = re.compile(r"```(?:cpp|c\+\+|cc)?[ \t]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 NON_WORD_RE = re.compile(r"\W+")
 
@@ -341,6 +358,7 @@ def get_manual_events():
             "source": (e.get("source") or "official").strip(),
             "start": start.astimezone(timezone.utc),
             "url": (e.get("url") or "").strip(),
+            "end": (end or start).astimezone(timezone.utc),
             "big": True,
         })
     print(f"get_manual_events: {len(out)} events")
@@ -362,7 +380,7 @@ def collect_contests(posted_ids):
     seen, unique = set(), []
     for c in items:
         key = NON_WORD_RE.sub("", c["name"].lower())
-        if key in seen or c["id"] in posted or c["start"] < now or c["start"] > limit:
+        if key in seen or c["id"] in posted or (c.get("end") or c["start"]) < now or c["start"] > limit:
             continue
         seen.add(key)
         unique.append(c)
@@ -521,6 +539,11 @@ def generate_post_with_code(prompt, fallback_topic, temperature=0.3):
             continue
         ok, msg = compile_check(code)
         if ok:
+            bad = [b for b in BANNED_STYLE if b in code]
+            if bad and attempt < MAX_CODE_ATTEMPTS:
+                err = "Rewrite in a very simple beginner style. Do NOT use: " + ", ".join(bad)
+                print(f"Attempt {attempt}: too advanced style: {bad}")
+                continue
             print(f"Attempt {attempt}: code OK ({msg or 'compiled'})")
             return text, code, topic
         err = msg
@@ -578,23 +601,25 @@ def is_ok(res):
 
 def build_teaching_prompt(module, lesson, round_no):
     level = (
-        "Beginner friendly."
+        "Make it very easy and gentle."
         if round_no == 1
-        else f"This is round {round_no} of the course: go deeper, use a different example and mention a trickier edge case."
+        else f"This is round {round_no} of the course: use a different example, "
+             "but still keep it simple and add just one small extra tip."
     )
     return (
         f"Write a WhatsApp Channel post that teaches ONE competitive-programming topic: "
         f"'{lesson}' (module: {module}). {level} Structure it exactly like this:\n"
-        "1) Start with a tiny, relatable problem (2-3 lines) with a small input/output "
-        "example written inline as plain text (NOT in a code block), so the reader feels WHY it is needed. "
-        "Hand-check that the example output is really correct.\n"
-        "2) Show the naive approach in one line and why it is slow.\n"
-        "3) Teach the concept/trick step by step in simple words.\n"
+        "1) Start with a tiny, relatable everyday problem (2-3 lines) with a very small input/output "
+        "example written inline as plain text (NOT in a code block). Hand-check that the output is correct.\n"
+        "2) Show the simple slow way in one line.\n"
+        "3) Teach the idea in 3 or 4 tiny steps, using the same small example numbers to show what happens "
+        "at each step.\n"
         "4) Solve the starting problem with ONE short C++ snippet inside a single ```cpp code block "
-        "(it must be a complete program with main()).\n"
-        "5) Finish with the time complexity and one line on when to use it.\n"
-        "Keep the text under 250 words in total (code excluded). "
+        "(a complete program with main()).\n"
+        "5) Finish with one line on when to use it.\n"
+        "Keep the text under 200 words in total (code excluded). "
         "Do not use any other code blocks. "
+        + BEGINNER_RULES
         + CPP_RULES
         + "Use WhatsApp formatting: *bold* (single asterisks), not Markdown headings."
     )
@@ -602,17 +627,19 @@ def build_teaching_prompt(module, lesson, round_no):
 
 def build_problem_prompt(last_topic, avoid_list):
     return (
-        "Generate 1 short, fun competitive-programming style problem for a WhatsApp Channel. "
-        f"It should practise this topic the learners studied recently: '{last_topic}'. "
-        "The problem MUST be a well-known classic type, well-defined, unambiguous, "
-        "and have exactly one correct answer for every valid input. "
-        "Include: problem statement, constraints, and an input/output example written inline as "
-        "plain text (NOT in a code block). "
+        "Generate 1 EASY practice problem for a WhatsApp Channel, like a Codeforces 800-rated "
+        "or school-level problem. "
+        f"It must practise only this topic the learners studied recently: '{last_topic}', "
+        "and must need just ONE simple idea. "
+        "The problem MUST be well-defined, unambiguous, and have exactly one correct answer. "
+        "Include: a short problem statement (3-4 lines), small constraints, and an input/output example "
+        "written inline as plain text (NOT in a code block). "
         "IMPORTANT: trace your own solution by hand on the example and make sure the sample output "
         "is exactly what your solution prints. If it does not match, change the example. "
-        "Then give a concise C++ solution inside ONE ```cpp code "
-        "block (a complete program with main()), followed by a one-line explanation of the idea and "
-        "its time complexity. Do not use any other code blocks. "
+        "Then give a concise C++ solution inside ONE ```cpp code block (a complete program with main()), "
+        "followed by 2 or 3 short lines explaining the idea step by step. "
+        "Do not use any other code blocks. "
+        + BEGINNER_RULES
         + CPP_RULES
         + "Use WhatsApp formatting: *bold* (single asterisks), not Markdown headings. "
         f"Avoid these problems: {avoid_list}. "

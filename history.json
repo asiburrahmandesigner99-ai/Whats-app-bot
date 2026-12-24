@@ -60,7 +60,8 @@
   "past_problems": [
     "Max Happiness Subarray",
     "Count Queries with Bounds",
-    "Climbing Stairs"
+    "Climbing Stairs",
+    "Backtracking Basics"
   ],
   "posted_contests": [
     "lc_biweekly-contest-198",

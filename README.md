@@ -2,6 +2,7 @@
 
 A free WhatsApp Channel that teaches competitive programming to students every
 day. Built for **Cosmo Hacks 2026** (theme: *Tech for Student & Community Life*).
+**Live channel:** https://whatsapp.com/channel/0029Vb8GEH8LCoWuwxCMH42f
 
 ## Problem
 Many students in Bangladesh want to start competitive programming but do not

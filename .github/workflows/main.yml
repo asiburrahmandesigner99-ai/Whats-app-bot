@@ -1,3 +1,28 @@
+# =============================================================================
+#  Daily Coding Posts
+# -----------------------------------------------------------------------------
+#  Publishes three automated posts per day to a WhatsApp Channel:
+#
+#    08:00 BD  ->  TEACHING_TOPIC   a beginner lesson with a C++ example
+#    14:00 BD  ->  CODING_PROBLEM   a practice problem with a C++ solution
+#    20:00 BD  ->  CONTEST_NEWS     upcoming contests (Codeforces, AtCoder,
+#                                   LeetCode, CLIST, IOI/ICPC/BDOI, ...)
+#
+#  Trigger
+#    The workflow is started through the GitHub API (workflow_dispatch) by an
+#    external scheduler (cron-job.org, timezone Asia/Dhaka). This gives exact
+#    timing, unlike GitHub's own `schedule`, which can be delayed.
+#    It can also be run manually from the Actions tab.
+#
+#  Required repository secrets
+#    GROQ_API_KEY     LLM access (Groq)
+#    WHAPI_TOKEN      WhatsApp gateway token (Whapi)
+#    CHANNEL_ID       target WhatsApp Channel id (ends with @newsletter)
+#    CLIST_USERNAME   optional, contest data from clist.by
+#    CLIST_API_KEY    optional, contest data from clist.by
+#    BOT_PHONE        optional, receives error alerts on WhatsApp
+# =============================================================================
+
 name: Daily Coding Posts
 
 on:
@@ -13,9 +38,12 @@ on:
           - CODING_PROBLEM
           - CONTEST_NEWS
 
+# Write access is needed only to commit history.json (lesson progress and
+# already-posted contests) back to the repository.
 permissions:
   contents: write
 
+# Run one job at a time so two posts never overwrite each other's history.
 concurrency:
   group: coding-bot
   cancel-in-progress: false
@@ -24,18 +52,23 @@ jobs:
   post:
     runs-on: ubuntu-latest
     steps:
+      # 1. Get the repository code
       - uses: actions/checkout@v4
 
+      # 2. Python runtime
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      # 3. g++ validates every generated C++ solution before it is posted;
+      #    the font is used to render code as an image.
       - name: Install dependencies
         run: |
           sudo apt-get update -y
           sudo apt-get install -y g++ fonts-dejavu-core
           pip install -r requirements.txt
 
+      # 4. Generate the post and send it to the WhatsApp Channel
       - name: Run bot
         env:
           SLOT: ${{ inputs.slot }}
@@ -47,6 +80,8 @@ jobs:
           BOT_PHONE: ${{ secrets.BOT_PHONE }}
         run: python bot.py
 
+      # 5. Persist progress so the next run continues where this one stopped.
+      #    Runs even if the bot failed (if: always()).
       - name: Save history
         if: always()
         run: |

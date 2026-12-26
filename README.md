@@ -3,8 +3,6 @@
 A free WhatsApp Channel that teaches competitive programming to students every
 day. Built for **Cosmo Hacks 2026** (theme: *Tech for Student & Community Life*).
 
-**Live channel:** _TODO: add your WhatsApp Channel invite link here._
-
 ## Problem
 Many students in Bangladesh want to start competitive programming but do not
 know what to learn next, what to practise, or when the next contest is. Good
@@ -33,76 +31,34 @@ fails, `last_topic` is not updated and the problem follows the previous lesson.
 - Easy practice problems linked to the latest lesson, avoiding recent repeats
 - C++ code rendered as an image (sent as plain text if the image fails)
 - Contest news with a link for every item, major events first, and a fair mix of platforms
-- Events that are already running stay listed until they end
+- Manually added events (optional `events.json`) stay listed until they end
 - Automatic fallback between language models, and error alerts to the owner's phone
 
 ## Architecture
 
-Hide Code
-Download diagram SVG
-ASCII
-+-------------------------------------------------------------------+
+```
+cron-job.org  (daily triggers, Bangladesh time)
+      |  GitHub API: workflow_dispatch + slot
+      v
+GitHub Actions  -->  bot.py  <-->  history.json (saved progress)
+                       |
+        +--------------+----------------------+
+        | lesson / problem                    | contest news
+        v                                     v
+  Groq (text + C++ code)          Codeforces, AtCoder, LeetCode,
+        |                         CLIST, events.json (optional)
+        v                                     |
+  g++ and style check (retry)                 v
+        |                         Groq (announcement text)
+        v                                     |
+  Pygments (code to image)                    |
+        +------------------+------------------+
+                           v
+                     Whapi gateway
+                           v
+                    WhatsApp Channel
+```
 
-|                           cron-job.org                            |
-|               Daily triggers (Bangladesh Time)                    |
-+-------------------------------------------------------------------+
-                                  |
-                                  | GitHub API: workflow_dispatch + slot
-                                  v
-+-------------------------------------------------------------------+
-
-|                          GitHub Actions                           |
-|                           Starts bot.py                           |
-+-------------------------------------------------------------------+
-                                  |
-                                  v
-+-------------------------------------------------------------------+
-
-|                              bot.py                               |
-|             Reads history.json & selects post type                |
-+-------------------------------------------------------------------+
-
-         |                        |                        |
-         | (lesson / problem)     | (saves progress)       | (contest news)
-         v                        v                        v
-+------------------+     +-----------------+     +------------------+
-
-|     Groq API     |     |  history.json   |     | Contest Sources  |
-|  Generates text  |     | (State Storage) |     | CF, AtCoder, LC, |
-|   & C++ code     |     +-----------------+     | CLIST,events.json|
-+------------------+                             +------------------+
-
-         |                                                 |
-         v                                                 v
-+------------------+                             +------------------+
-
-|  g++ & Style     |                             |     Groq API     |
-|  Check (Retry)   |                             | Writes post text |
-+------------------+                             +------------------+
-
-         |                                                 |
-         v                                                 |
-+------------------+                                       |
-
-|     Pygments     |                                       |
-| Code -> PNG Image|                                       |
-+------------------+                                       |
-
-         |                                                 |
-         +------------------------+------------------------+
-                                  |
-                                  v
-+-------------------------------------------------------------------+
-
-|                           Whapi Gateway                           |
-+-------------------------------------------------------------------+
-                                  |
-                                  v
-+-------------------------------------------------------------------+
-
-|                         WhatsApp Channel                          |
-+-------------------------------------------------------------------+
-Use code with caution.
 ## How it works
 1. cron-job.org calls the GitHub API at fixed times and starts a GitHub Actions
    workflow, passing the post type (`slot`).
@@ -129,6 +85,8 @@ below clearly separated. The full commit history is in this repository.
 
 ### Before the hackathon (existing work)
 - Daily three-post workflow on GitHub Actions
+- External scheduling through `workflow_dispatch`
+- `webhook_server.py`, the `/explain` hint bot
 - Groq integration with fallback between models
 - 49-lesson curriculum with progress saved in `history.json`
 - Contest sources: Codeforces, AtCoder, LeetCode, CLIST, and manual events from `events.json`
@@ -136,30 +94,16 @@ below clearly separated. The full commit history is in this repository.
 - Code rendered as an image (Pygments) and sent to WhatsApp
 - Error alerts to the owner's phone
 
-### Development timeline and transparency
-The original working version of Daily Coding Bot was developed before
-Cosmo Hacks 2026. I have not presented that earlier work as a new
-hackathon contribution.
-
-The hackathon additions are listed separately below. Their development
-can be checked against the Git commit history.
-
-I am responsible for the project direction, feature decisions,
-integration, testing and final submission. AI assistance is disclosed
-in `AI_ASSISTANCE.md`.
-
 ## Hackathon contributions
-> Confirm every line against your commit dates before submitting (the build
-> window began on 19 December 2026, 10:00 AM CST, which is 22:00 in Bangladesh),
-> and delete any line that is not true.
+Work done during the build window (from 19 December 2026, 10:00 AM CST). The
+commit history shows each change.
 
-- **Reliable scheduling:** triggering moved to an external scheduler, and the duplicate trigger was removed, so each post is sent once at the right time
 - **Contest news:** Toph, HackerRank and HackerEarth added to the CLIST platform filter (they appear only when CLIST credentials are set), more olympiad names, fair mixing between platforms, a link for every item, up to 8 items, and a notice when nothing new is available (it used to post a lesson instead)
-- **Running events:** events that have already started stay listed until they end
+- **Running events:** manually added events that have already started stay listed until they end
 - **Beginner-friendly content:** new easy-level prompts for lessons and problems
 - **Beginner-style check:** code with certain advanced competitive-programming patterns is rejected and the model is asked to rewrite it
 - **Answer quality:** lower randomness, and the model is told to hand-check its example output
-- **Documentation:** English comments and docstrings, architecture diagram, this README and the AI disclosure
+- **Documentation:** workflow comments, architecture diagram, this README, AI disclosure and license
 
 ## AI assistance
 I used Claude as a development assistant, and the bot uses a language model to
@@ -187,7 +131,13 @@ AI-written posts are published automatically, without a human reading each one f
    `workflow_dispatch` API with `{"ref":"main","inputs":{"slot":"TEACHING_TOPIC"}}`
    (also `CODING_PROBLEM` and `CONTEST_NEWS`).
 
-To add an event by hand, edit `events.json` (times in Bangladesh time).
+To add an event by hand, create `events.json` (times in Bangladesh time):
+
+```json
+[
+  {"name": "Event name", "start": "2027-01-15 09:00", "end": "2027-01-15 14:00", "url": "https://example.com", "source": "official"}
+]
+```
 
 ## License
 Released under the [MIT License](LICENSE).

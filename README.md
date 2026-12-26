@@ -64,11 +64,10 @@ GitHub Actions  -->  bot.py  <-->  history.json (saved progress)
 1. cron-job.org calls the GitHub API at fixed times and starts a GitHub Actions
    workflow, passing the post type (`slot`).
 2. `bot.py` builds a prompt and asks a language model (Groq) for the post.
-3. Every C++ solution goes through a `g++` syntax check and a beginner-style
-   check. If compilation fails or the code contains certain banned coding
-   patterns, the bot asks the model to rewrite it. These checks do not prove
-   that the solution is logically correct or that it produces the expected
-   sample output.
+3. Every C++ solution goes through a `g++` check and a beginner-style check,
+   then it is run on a sample input. The real output is added to the post. If
+   any step fails, the bot asks the model to rewrite the solution. Running one
+   sample does not prove that the solution is correct for every input.
 4. The post is sent to the WhatsApp Channel through the Whapi gateway.
 5. Progress is saved in `history.json`, so lessons, problems and contests are
    not repeated.
@@ -103,7 +102,8 @@ commit history shows each change.
 - **Running events:** manually added events that have already started stay listed until they end
 - **Beginner-friendly content:** new easy-level prompts for lessons and problems
 - **Beginner-style check:** code with certain advanced competitive-programming patterns is rejected and the model is asked to rewrite it
-- **Answer quality:** lower randomness, and the model is told to hand-check its example output
+- **Real sample output:** each solution is run on a sample input and the program's own output is added to the post
+- **Answer quality:** lower randomness in generated code
 - **Documentation:** workflow comments, architecture diagram, this README, AI disclosure and license
 
 ## AI assistance
@@ -112,13 +112,12 @@ write post content. Both are described in [AI_ASSISTANCE.md](AI_ASSISTANCE.md).
 AI-written posts are published automatically, without a human reading each one first.
 
 ## Known limitations
-- The bot checks that code compiles but does **not yet run it on the sample input**, so an example answer can still be wrong.
+- The output shown comes from running the code, but the explanation text and the solution logic can still be wrong.
 - The beginner-style check is skipped on the final attempt, so a post is not blocked if the model keeps using a banned pattern.
 - Contest availability and event end times depend on the information provided by third-party sources. Missing or outdated data may affect announcements.
 - Toph, HackerRank, HackerEarth, CodeChef and TopCoder contests come through CLIST and need `CLIST_USERNAME` and `CLIST_API_KEY`.
 
 ## Roadmap
-- Run each solution on the sample input and compare the output
 - Explanations in Bangla
 - Student feedback and polls
 

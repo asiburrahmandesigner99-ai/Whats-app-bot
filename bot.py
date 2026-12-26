@@ -96,6 +96,17 @@ BANNED_STYLE = ["sync_with_stdio", "cin.tie", "#define", "typedef", "!(cin"]
 CODE_RE = re.compile(r"```(?:cpp|c\+\+|cc)?[ \t]*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 NON_WORD_RE = re.compile(r"\W+")
 
+SAMPLE_RE = re.compile(r"^[ \t*_]*SAMPLE_INPUT[ \t*_:]*\n(.*?)^[ \t*_]*END_INPUT[ \t*_]*$", re.DOTALL | re.MULTILINE)
+MAX_OUTPUT_LINES = 15
+
+SAMPLE_RULES = (
+    "Do NOT write any sample output or result list anywhere in the post, not even in the steps: "
+    "the program is run automatically and its real output is added for the reader. "
+    "Do not write notes about checking your own answer. "
+    "Give one tiny sample input ONLY in this exact form, outside any code block:\n"
+    "SAMPLE_INPUT:\n<the exact text typed into the program>\nEND_INPUT\n"
+)
+
 
 # ---------------- Helpers ----------------
 
@@ -514,6 +525,49 @@ def compile_check(code):
         return True, f"compile check skipped: {e}"
 
 
+def extract_sample(text):
+    """SAMPLE_INPUT ব্লকটা আলাদা করে। (text_without_block, input | None)"""
+    m = SAMPLE_RE.search(text)
+    if not m:
+        return text, None
+    sample = m.group(1).strip().strip("`").strip()
+    return (text[:m.start()] + text[m.end():]).strip(), sample
+
+
+def run_code(code, sample):
+    """কোড compile করে sample input দিয়ে চালায়। (ok, output বা error)"""
+    gpp = shutil.which("g++")
+    if not gpp:
+        return False, "g++ not found"
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "sol.cpp")
+            exe = os.path.join(d, "sol")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(code)
+            build = subprocess.run(
+                [gpp, "-std=c++17", src, "-o", exe],
+                capture_output=True, text=True, timeout=60,
+            )
+            if build.returncode != 0:
+                return False, build.stderr[:600]
+            # secret গুলো যেন চালানো কোডে না যায়, তাই খালি environment
+            run = subprocess.run(
+                [exe], input=sample + "\n", env={}, cwd=d,
+                capture_output=True, text=True, timeout=5,
+            )
+    except Exception as e:
+        return False, f"run failed: {e}"
+    if run.returncode != 0:
+        return False, f"program exited with code {run.returncode}"
+    output = "\n".join(line.rstrip() for line in run.stdout.strip().splitlines())
+    if not output:
+        return False, "program printed nothing"
+    if len(output.splitlines()) > MAX_OUTPUT_LINES:
+        return False, "output is too long, use a smaller sample input"
+    return True, output
+
+
 def render_code_image(code):
     try:
         fmt = ImageFormatter(font_size=20, style="monokai", line_numbers=True, image_pad=24, line_pad=4)
@@ -532,6 +586,7 @@ def generate_post_with_code(prompt, fallback_topic, temperature=0.3):
             p += f"\n\nYour previous code failed with this problem, fix it:\n{err}"
         full = ask_groq(p, temperature=temperature)
         text, topic = extract_topic(full, fallback_topic)
+        text, sample = extract_sample(text)
         text, code = split_code(text)
         if not code:
             err = "No C++ ``` code block containing main() was found."
@@ -544,7 +599,17 @@ def generate_post_with_code(prompt, fallback_topic, temperature=0.3):
                 err = "Rewrite in a very simple beginner style. Do NOT use: " + ", ".join(bad)
                 print(f"Attempt {attempt}: too advanced style: {bad}")
                 continue
-            print(f"Attempt {attempt}: code OK ({msg or 'compiled'})")
+            if sample is None:
+                err = "The SAMPLE_INPUT ... END_INPUT block is missing."
+                print(f"Attempt {attempt}: {err}")
+                continue
+            ran, output = run_code(code, sample)
+            if not ran:
+                err = output
+                print(f"Attempt {attempt}: run failed: {err}")
+                continue
+            print(f"Attempt {attempt}: code OK (compiled and ran)")
+            text += f"\n\n*Sample input:*\n```\n{sample}\n```\n*Output:*\n```\n{output}\n```"
             return text, code, topic
         err = msg
         print(f"Attempt {attempt}: compile failed:\n{msg}")
@@ -609,9 +674,9 @@ def build_teaching_prompt(module, lesson, round_no):
     return (
         f"Write a WhatsApp Channel post that teaches ONE competitive-programming topic: "
         f"'{lesson}' (module: {module}). {level} Structure it exactly like this:\n"
-        "1) Start with a tiny, relatable everyday problem (2-3 lines) with a very small input/output "
-        "example written inline as plain text (NOT in a code block). Hand-check that the output is correct.\n"
-        "2) Show the simple slow way in one line.\n"
+        "1) Start with a tiny, relatable everyday problem (2-3 lines).\n"
+        "2) Show a slower way in one line, ONLY if it is really different from your solution; "
+        "otherwise skip this step.\n"
         "3) Teach the idea in 3 or 4 tiny steps, using the same small example numbers to show what happens "
         "at each step.\n"
         "4) Solve the starting problem with ONE short C++ snippet inside a single ```cpp code block "
@@ -619,6 +684,7 @@ def build_teaching_prompt(module, lesson, round_no):
         "5) Finish with one line on when to use it.\n"
         "Keep the text under 200 words in total (code excluded). "
         "Do not use any other code blocks. "
+        + SAMPLE_RULES
         + BEGINNER_RULES
         + CPP_RULES
         + "Use WhatsApp formatting: *bold* (single asterisks), not Markdown headings."
@@ -632,10 +698,9 @@ def build_problem_prompt(last_topic, avoid_list):
         f"It must practise only this topic the learners studied recently: '{last_topic}', "
         "and must need just ONE simple idea. "
         "The problem MUST be well-defined, unambiguous, and have exactly one correct answer. "
-        "Include: a short problem statement (3-4 lines), small constraints, and an input/output example "
-        "written inline as plain text (NOT in a code block). "
-        "IMPORTANT: trace your own solution by hand on the example and make sure the sample output "
-        "is exactly what your solution prints. If it does not match, change the example. "
+        "Include: a short problem statement (3-4 lines) with the input and output format, "
+        "and small constraints. "
+        + SAMPLE_RULES +
         "Then give a concise C++ solution inside ONE ```cpp code block (a complete program with main()), "
         "followed by 2 or 3 short lines explaining the idea step by step. "
         "Do not use any other code blocks. "

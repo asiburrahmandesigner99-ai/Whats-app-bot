@@ -1,8 +1,8 @@
 {
   "module_idx": 3,
-  "lesson_idx": 3,
+  "lesson_idx": 4,
   "round": 1,
-  "last_topic": "Recursion: Subset Generation",
+  "last_topic": "Recursion: Permutation Generation",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -56,7 +56,8 @@
     "STL: Custom Comparators",
     "Recursion: Base Case & Recurrence",
     "Recursion: Backtracking Basics",
-    "Recursion: Subset Generation"
+    "Recursion: Subset Generation",
+    "Recursion: Permutation Generation"
   ],
   "past_problems": [
     "Max Happiness Subarray",

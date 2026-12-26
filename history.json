@@ -64,7 +64,8 @@
     "Count Queries with Bounds",
     "Climbing Stairs",
     "Backtracking Basics",
-    "Subset Sum Counter"
+    "Subset Sum Counter",
+    "Permutation Generation"
   ],
   "posted_contests": [
     "lc_biweekly-contest-198",

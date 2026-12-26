@@ -122,14 +122,63 @@ AI-written posts are published automatically, without a human reading each one f
 - Student feedback and polls
 
 ## Setup
-1. Fork this repository.
-2. Add these secrets in **Settings → Secrets and variables → Actions**:
-   `GROQ_API_KEY`, `WHAPI_TOKEN`, `CHANNEL_ID`, and optionally
-   `CLIST_USERNAME`, `CLIST_API_KEY`, `BOT_PHONE`.
-3. Run **Actions → Daily Coding Posts → Run workflow** once to test.
-4. For exact timing, call the workflow from cron-job.org using the GitHub
-   `workflow_dispatch` API with `{"ref":"main","inputs":{"slot":"TEACHING_TOPIC"}}`
-   (also `CODING_PROBLEM` and `CONTEST_NEWS`).
+
+### 1. Fork the repository
+Fork it, then open the **Actions** tab of your fork and enable workflows.
+
+### 2. Connect WhatsApp through Whapi
+The bot sends posts with [Whapi.Cloud](https://whapi.cloud), a third-party
+WhatsApp gateway (not an official WhatsApp API).
+
+1. Create a WhatsApp Channel. The number you connect must be an admin of it.
+2. Sign up at whapi.cloud and connect that number by scanning the QR code
+   (WhatsApp, **Linked devices**).
+3. Copy the API token. This is `WHAPI_TOKEN`.
+4. Find the channel ID (it ends with `@newsletter`). This is `CHANNEL_ID`.
+
+```
+curl -H "Authorization: Bearer YOUR_WHAPI_TOKEN" \
+  "https://gate.whapi.cloud/newsletters?count=100"
+```
+
+### 3. Get a Groq API key
+Create a key at [console.groq.com](https://console.groq.com). This is `GROQ_API_KEY`.
+
+### 4. Add the secrets
+In **Settings → Secrets and variables → Actions**:
+
+| Secret | Required | Use |
+|---|---|---|
+| `GROQ_API_KEY` | yes | writes the posts |
+| `WHAPI_TOKEN` | yes | sends to WhatsApp |
+| `CHANNEL_ID` | yes | target channel |
+| `CLIST_USERNAME`, `CLIST_API_KEY` | no | more contest sources (clist.by) |
+| `BOT_PHONE` | no | error alerts to your number |
+
+### 5. Test
+Run **Actions → Daily Coding Posts → Run workflow** and pick a slot.
+This sends a real post to the channel.
+
+### 6. Schedule with cron-job.org
+Create a GitHub fine-grained personal access token for this repository only,
+with **Actions: Read and write**. Then create three jobs on
+[cron-job.org](https://cron-job.org) with timezone **Asia/Dhaka**:
+
+| Time | Slot |
+|---|---|
+| 08:00 | `TEACHING_TOPIC` |
+| 14:00 | `CODING_PROBLEM` |
+| 20:00 | `CONTEST_NEWS` |
+
+Each job sends:
+
+- **URL:** `https://api.github.com/repos/YOUR_USERNAME/Whats-app-bot/actions/workflows/main.yml/dispatches`
+- **Method:** `POST`
+- **Headers:** `Authorization: Bearer YOUR_GITHUB_TOKEN` and `Accept: application/vnd.github+json`
+- **Body:** `{"ref":"main","inputs":{"slot":"TEACHING_TOPIC"}}` (change the slot for each job)
+
+A successful call returns status `204`. Keep all tokens private and never
+commit them to the repository.
 
 To add an event by hand, create `events.json` (times in Bangladesh time):
 

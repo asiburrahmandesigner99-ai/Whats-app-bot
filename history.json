@@ -69,7 +69,8 @@
     "Subset Sum Counter",
     "Permutation Generation",
     "Permutation Generation",
-    "Grid Paths Count"
+    "Grid Paths Count",
+    "Array Sum (Divide and Conquer)"
   ],
   "posted_contests": [
     "lc_biweekly-contest-198",

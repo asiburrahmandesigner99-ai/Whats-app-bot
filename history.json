@@ -1,8 +1,8 @@
 {
-  "module_idx": 3,
-  "lesson_idx": 6,
+  "module_idx": 4,
+  "lesson_idx": 0,
   "round": 1,
-  "last_topic": "Recursion: Divide and Conquer",
+  "last_topic": "Recursion: Memoization Intro",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -59,7 +59,8 @@
     "Recursion: Subset Generation",
     "Recursion: Permutation Generation",
     "Recursion: N-Queens & Grid Paths",
-    "Recursion: Divide and Conquer"
+    "Recursion: Divide and Conquer",
+    "Recursion: Memoization Intro"
   ],
   "past_problems": [
     "Max Happiness Subarray",

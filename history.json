@@ -71,7 +71,8 @@
     "Permutation Generation",
     "Permutation Generation",
     "Grid Paths Count",
-    "Array Sum (Divide and Conquer)"
+    "Array Sum (Divide and Conquer)",
+    "Fibonacci Memoization"
   ],
   "posted_contests": [
     "lc_biweekly-contest-198",

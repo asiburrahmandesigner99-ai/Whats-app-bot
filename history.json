@@ -73,7 +73,8 @@
     "Permutation Generation",
     "Grid Paths Count",
     "Array Sum (Divide and Conquer)",
-    "Fibonacci Memoization"
+    "Fibonacci Memoization",
+    "Max Non‑Adjacent Sum"
   ],
   "posted_contests": [
     "lc_biweekly-contest-198",

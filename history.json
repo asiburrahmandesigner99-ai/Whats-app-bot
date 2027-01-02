@@ -1,8 +1,8 @@
 {
   "module_idx": 4,
-  "lesson_idx": 0,
+  "lesson_idx": 1,
   "round": 1,
-  "last_topic": "Recursion: Memoization Intro",
+  "last_topic": "DP: 1D DP Basics",
   "past_topics": [
     "EmojiPairs",
     "Two Pointers",
@@ -60,7 +60,8 @@
     "Recursion: Permutation Generation",
     "Recursion: N-Queens & Grid Paths",
     "Recursion: Divide and Conquer",
-    "Recursion: Memoization Intro"
+    "Recursion: Memoization Intro",
+    "DP: 1D DP Basics"
   ],
   "past_problems": [
     "Max Happiness Subarray",
